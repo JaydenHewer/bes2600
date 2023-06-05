@@ -69,15 +69,8 @@ struct bes_cdev
 	struct delayed_work probe_timeout_work;
 	enum bus_probe_state bus_probe;
 	struct work_struct wifi_force_close_work;
-#ifdef BES2600_WRITE_DPD_TO_FILE
-	int no_dpd;
-#endif
 	enum pend_read_op read_flag;
 	u32 wakeup_state; /* for userspace check wakeup reason */
-#ifdef BES2600_DUMP_FW_DPD_LOG
-	u8 *dpd_log;
-	u16 dpd_log_len;
-#endif
 };
 
 struct bes2600_op_map
@@ -89,9 +82,6 @@ struct bes2600_op_map
 
 static struct bes_cdev bes2600_cdev;
 module_param_named(fw_type, bes2600_cdev.fw_type, int, 0644);
-#ifdef BES2600_WRITE_DPD_TO_FILE
-module_param_named(no_dpd, bes2600_cdev.no_dpd, int, 0644);
-#endif
 
 extern int bes2600_register_net_dev(struct sbus_priv *bus_priv);
 extern int bes2600_unregister_net_dev(struct sbus_priv *bus_priv);
@@ -546,13 +536,6 @@ static int bes2600_op_set_wakeup_read_flag(const char *str)
 	return 0;
 }
 
-#ifdef FW_DOWNLOAD_UART_DAEMON
-int bes2600_load_uevent(char *env[])
-{
-	return kobject_uevent_env(&bes2600_cdev.device->kobj, KOBJ_CHANGE, env);
-}
-#endif
-
 static struct bes2600_op_map bes2600_op_map_tab[] ={
 	/*op			op_len	handler				*/
 	{"P2P_SET_NOA", 	11,	bes2600_op_default_handler},
@@ -700,133 +683,8 @@ static struct file_operations bes2600_chardev_fops =
 	.release = bes2600_chrdev_release,
 };
 
-#ifdef BES2600_WRITE_DPD_TO_FILE
-static int bes2600_chrdev_write_dpd_data_to_file(const char *path, void *buffer, int size)
-{
-	int ret = 0;
-	struct file *fp;
-
-	if(buffer == NULL || size == 0)
-		return 0;
-
-	fp = filp_open(path, O_TRUNC | O_CREAT | O_RDWR, S_IRUSR);
-	if (IS_ERR(fp)) {
-		bes2600_err(BES2600_DBG_CHARDEV, "BES2600 : can't open %s\n",path);
-		return -1;
-	}
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0))
-	ret = kernel_write(fp, buffer, size, &fp->f_pos);
-#else
-	ret = kernel_write(fp, buffer, size, fp->f_pos);
-#endif
-	bes2600_err_with_cond(ret < 0, BES2600_DBG_CHARDEV, "write dpd to file failed\n");
-
-	filp_close(fp,NULL);
-
-	bes2600_info(BES2600_DBG_CHARDEV, "write dpd to %s\n", path);
-
-	return ret;
-}
-
-static int bes2600_chrdev_read_and_check_dpd_data(const char *file, u8 **data, u32 *len)
-{
-	int ret = 0;
-	u32 read_len = 0;
-	u8* read_data = NULL;
-	u32 cal_crc = 0;
-	u32 dpd_crc = 0;
-	struct file *fp;
-
-	/* open file */
-	fp = filp_open(file, O_RDONLY, 0);//S_IRUSR
-	if (IS_ERR(fp)) {
-		bes2600_info(BES2600_DBG_CHARDEV, "BES2600 : can't open %s\n",file);
-		return -1;
-	}
-
-#ifdef BES2600_WRITE_DPD_TO_FILE
-	if (fp->f_inode->i_size != DPD_BIN_FILE_SIZE) {
-		bes2600_err(BES2600_DBG_CHARDEV,
-			"bes2600 dpd data file size check failed, read_size: %lld file_size: %d\n",
-			fp->f_inode->i_size, DPD_BIN_FILE_SIZE);
-		filp_close(fp, NULL);
-		return -1;
-	}
-#endif
-
-	/* allocate memory for storing reading data */
-	read_data = kmalloc(fp->f_inode->i_size, GFP_KERNEL);
-	if(read_data == NULL) {
-		bes2600_info(BES2600_DBG_CHARDEV, "%s alloc mem fail\n", __func__);
-		goto err1;
-	}
-
-	/* read data  from file */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0))
-	ret = kernel_read(fp, read_data, fp->f_inode->i_size, &fp->f_pos);
-#else
-	ret = kernel_read(fp, fp->f_pos, read_data, fp->f_inode->i_size);
-#endif
-	if(ret < DPD_BIN_SIZE) {
-		bes2600_err(BES2600_DBG_CHARDEV, "%s read fail, ret=%d\n", __func__, ret);
-		goto err2;
-	}
-
-	/* calculate crc value */
-	read_len = DPD_BIN_SIZE;
-	dpd_crc = *((u32 *)read_data);
-	cal_crc ^= 0xffffffffL;
-	cal_crc = crc32_le(cal_crc, read_data + 4, read_len - 4);
-	cal_crc ^= 0xffffffffL;
-
-	/* check if the dpd data is valid */
-	if(cal_crc != dpd_crc) {
-		bes2600_err(BES2600_DBG_CHARDEV,
-			"bes2600 dpd data from file check failed, calc_crc:0x%08x dpd_crc: 0x%08x\n",
-			cal_crc, dpd_crc);
-		goto err2;
-	}
-
-	/* close file */
-	filp_close(fp, NULL);
-
-	/* copy data to external */
-	*data = read_data;
-	*len = read_len;
-
-	/* output debug information */
-	bes2600_info(BES2600_DBG_CHARDEV, "read dpd data from %s\n", file);
-
-	return 0;
-
-err2:
-	kfree(read_data);
-err1:
-	filp_close(fp, NULL);
-	*data = NULL;
-	*len = 0;
-	return -1;
-}
-#endif
-
 const u8* bes2600_chrdev_get_dpd_data(u32 *len)
 {
-#ifdef BES2600_WRITE_DPD_TO_FILE
-	if(!bes2600_cdev.dpd_calied && bes2600_cdev.no_dpd) {
-		/* read dpd data from file that stores factory dpd calibration data */
-		if((bes2600_chrdev_read_and_check_dpd_data(BES2600_DPD_GOLDEN_PATH,
-		   	&bes2600_cdev.dpd_data, &bes2600_cdev.dpd_len) < 0) &&
-		   (bes2600_chrdev_read_and_check_dpd_data(BES2600_DEFAULT_DPD_PATH,
-			&bes2600_cdev.dpd_data, &bes2600_cdev.dpd_len) < 0)) {
-			bes2600_err(BES2600_DBG_CHARDEV, "%s read dpd data fail\n", __func__);
-			return NULL;
-		} else {
-			bes2600_cdev.dpd_calied = true;
-		}
-	}
-#endif
-
 	if(!bes2600_cdev.dpd_calied)
 		return NULL;
 	if(len)
@@ -887,54 +745,8 @@ int bes2600_chrdev_update_dpd_data(void)
 	}
 	spin_unlock(&bes2600_cdev.status_lock);
 
-#ifdef BES2600_WRITE_DPD_TO_FILE
-	/* write dpd data to file */
-	memset(bes2600_cdev.dpd_data + DPD_BIN_SIZE, 0, DPD_BIN_FILE_SIZE - DPD_BIN_SIZE);
-	bes2600_chrdev_write_dpd_data_to_file(BES2600_DPD_PATH,
-		bes2600_cdev.dpd_data, DPD_BIN_FILE_SIZE);
-#endif
-
-
 	return 0;
 }
-
-#ifdef BES2600_DUMP_FW_DPD_LOG
-void bes2600_free_dpd_log_buffer(void)
-{
-	if (bes2600_cdev.dpd_log)
-		kfree(bes2600_cdev.dpd_log);
-
-	bes2600_cdev.dpd_log_len = 0;
-	bes2600_cdev.dpd_log = NULL;
-}
-
-u8* bes2600_alloc_dpd_log_buffer(u16 len)
-{
-	bes2600_cdev.dpd_log_len = len;
-
-	if (bes2600_cdev.dpd_log)
-		kfree(bes2600_cdev.dpd_log);
-
-	bes2600_cdev.dpd_log = kzalloc(len, GFP_KERNEL);
-	if (!bes2600_cdev.dpd_log) {
-		bes2600_cdev.dpd_log_len = 0;
-		return NULL;
-	}
-
-	return bes2600_cdev.dpd_log;
-}
-
-void bes2600_get_dpd_log(char **data, size_t *len)
-{
-	if (!bes2600_cdev.dpd_log) {
-		*data = NULL;
-		*len = 0;
-	} else {
-		*data = bes2600_cdev.dpd_log;
-		*len = (size_t)bes2600_cdev.dpd_log_len;
-	}
-}
-#endif /* BES2600_DUMP_FW_DPD_LOG */
 
 void bes2600_chrdev_set_sbus_priv_data(struct sbus_priv *priv, bool error)
 {
@@ -1234,18 +1046,9 @@ int bes2600_chrdev_init(struct sbus_ops *ops)
 	init_waitqueue_head(&bes2600_cdev.probe_done_wq);
 	INIT_WORK(&bes2600_cdev.wifi_force_close_work, bes2600_chrdev_wifi_force_close_work);
 	INIT_DELAYED_WORK(&bes2600_cdev.probe_timeout_work, bes2600_probe_timeout_work);
-#ifdef CONFIG_BES2600_WIFI_BOOT_ON
-	bes2600_cdev.wifi_opened = true;
-#else
 	bes2600_cdev.wifi_opened = false;
-#endif
-#ifdef CONFIG_BES2600_BT_BOOT_ON
-	bes2600_cdev.bt_opened = true;
-	bes2600_cdev.bton_pending = true;
-#else
 	bes2600_cdev.bt_opened = false;
 	bes2600_cdev.bton_pending = false;
-#endif
 	bes2600_cdev.dpd_calied = false;
 	bes2600_cdev.wait_state = BES2600_BOOT_WAIT_NONE;
 	bes2600_cdev.sbus_ops = ops;
@@ -1268,9 +1071,6 @@ fail:
 
 void bes2600_chrdev_free(void)
 {
-#ifdef BES2600_DUMP_FW_DPD_LOG
-	bes2600_free_dpd_log_buffer();
-#endif
 	bes2600_chrdev_free_dpd_data();
 	cdev_del(&bes2600_cdev.cdev);
 	unregister_chrdev_region(bes2600_cdev.dev_id, 1);

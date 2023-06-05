@@ -25,20 +25,12 @@
 #include <linux/atomic.h>
 #include <linux/usb.h>
 #include <net/mac80211.h>
-#ifdef P2P_MULTIVIF
 #define CW12XX_MAX_VIFS			(3)
-#else
-#define CW12XX_MAX_VIFS			(2)
-#endif
 #define CW12XX_GENERIC_IF_ID		(2)
 #define CW12XX_HOST_VIF0_11N_THROTTLE	(63)
 #define CW12XX_HOST_VIF1_11N_THROTTLE	(63)
 #define CW12XX_HOST_VIF0_11BG_THROTTLE	(15)
 #define CW12XX_HOST_VIF1_11BG_THROTTLE	(15)
-#if 0
-#define CW12XX_FW_VIF0_THROTTLE		(15)
-#define CW12XX_FW_VIF1_THROTTLE		(15)
-#endif
 #define CW12XX_MAX_QUEUE_SZ		(128)
 
 #define IEEE80211_FCTL_WEP      0x4000
@@ -55,10 +47,6 @@
 #include "bes2600_log.h"
 #include "bes_pwr.h"
 #include "tx_loop.h"
-#ifdef CONFIG_BES2600_TESTMODE
-#include "bes_nl80211_testmode_msg.h"
-#endif /*CONFIG_BES2600_TESTMODE*/
-
 
 /* extern */ struct sbus_ops;
 /* extern */ struct task_struct;
@@ -66,19 +54,7 @@
 /* extern */ struct bes2600_debug_common;
 /* extern */ struct firmware;
 
-/* #define ROC_DEBUG */
-
-/* hidden ssid is only supported when separate probe resp IE
-   configuration is supported */
-#ifdef PROBE_RESP_EXTRA_IE
-#define HIDDEN_SSID	1
-#endif
-
-#if defined(CONFIG_BES2600_TXRX_DEBUG)
-#define txrx_printk(...) printk(__VA_ARGS__)
-#else
 #define txrx_printk(...)
-#endif
 
 #define BES2600_MAX_CTRL_FRAME_LEN	(0x1000)
 
@@ -103,30 +79,14 @@
 #define BES2600_BLOCK_ACK_HIST		(3)
 #define BES2600_BLOCK_ACK_INTERVAL	(1 * HZ / BES2600_BLOCK_ACK_HIST)
 #define CW12XX_ALL_IFS			(-1)
-#ifdef ROAM_OFFLOAD
-#define BES2600_SCAN_TYPE_ACTIVE 0x1000
-#define BES2600_SCAN_BAND_5G 0X2000
-#endif /*ROAM_OFFLOAD*/
 
 #define IEEE80211_FCTL_WEP      0x4000
 #define IEEE80211_QOS_DATAGRP   0x0080
-#ifdef CONFIG_BES2600_TESTMODE
-#define BES2600_SCAN_MEASUREMENT_PASSIVE (0)
-#define BES2600_SCAN_MEASUREMENT_ACTIVE  (1)
-#endif
 
-#ifdef MCAST_FWDING
-#define WSM_MAX_BUF		30
-#endif
-
-#ifdef BSS_LOSS_CHECK
 #define BSS_LOSS_CK_THR		1
 #define BSS_LOSS_CK_INV		2000
 #define BSS_LOSS_CFM_THR	1
 #define BSS_LOSS_CFM_INV	200
-#else
-#define BSS_LOSS_CFM_INV  	0
-#endif
 
 /* Please keep order */
 enum bes2600_join_status {
@@ -141,10 +101,6 @@ enum bes2600_link_status {
 	BES2600_LINK_RESERVE,
 	BES2600_LINK_SOFT,
 	BES2600_LINK_HARD,
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	BES2600_LINK_RESET,
-	BES2600_LINK_RESET_REMAP,
-#endif
 };
 
 enum bes2600_bss_loss_status {
@@ -156,153 +112,11 @@ enum bes2600_bss_loss_status {
 
 struct bes2600_link_entry {
 	unsigned long			timestamp;
-	enum bes2600_link_status		status;
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	enum bes2600_link_status		prev_status;
-#endif
+	enum bes2600_link_status	status;
 	u8				mac[ETH_ALEN];
 	u8				buffered[BES2600_MAX_TID];
 	struct sk_buff_head		rx_queue;
 };
-
-#if defined(ROAM_OFFLOAD) || defined(CONFIG_BES2600_TESTMODE)
-struct bes2600_testframe {
-	u8 len;
-	u8 *data;
-};
-#endif
-#ifdef CONFIG_BES2600_TESTMODE
-struct advance_scan_elems {
-	u8 scanMode;
-	u16 duration;
-};
-/**
- * bes2600_tsm_info - Keeps information about ongoing TSM collection
- * @ac: Access category for which metrics to be collected
- * @use_rx_roaming: Use received voice packets to compute roam delay
- * @sta_associated: Set to 1 after association
- * @sta_roamed: Set to 1 after successful roaming
- * @roam_delay: Roam delay
- * @rx_timestamp_vo: Timestamp of received voice packet
- * @txconf_timestamp_vo: Timestamp of received tx confirmation for
- * successfully transmitted VO packet
- * @sum_pkt_q_delay: Sum of packet queue delay
- * @sum_media_delay: Sum of media delay
- *
- */
-struct bes2600_tsm_info {
-	u8 ac;
-	u8 use_rx_roaming;
-	u8 sta_associated;
-	u8 sta_roamed;
-	u16 roam_delay;
-	u32 rx_timestamp_vo;
-	u32 txconf_timestamp_vo;
-	u32 sum_pkt_q_delay;
-	u32 sum_media_delay;
-};
-
-/**
- * bes2600_start_stop_tsm - To start or stop collecting TSM metrics in
- * bes2600 driver
- * @start: To start or stop collecting TSM metrics
- * @up: up for which metrics to be collected
- * @packetization_delay: Packetization delay for this TID
- *
- */
-struct bes2600_start_stop_tsm {
-	u8 start;       /*1: To start, 0: To stop*/
-	u8 up;
-	u16 packetization_delay;
-};
-
-#endif /* CONFIG_BES2600_TESTMODE */
-
-/*
- * tcp & udp alive
- */
-#ifdef CONFIG_BES2600_KEEP_ALIVE
-#define IP_KEEPALIVE_MAX_LEN	(256 + 8)
-#define AES_KEY_IV_LEN			(16 + 16)
-#define AES_KEY_LEN				(16)
-#define AES_IV_LEN				(16)
-#define NUM_IP_FRAMES			8
-#define TCP_PROTO				6
-#define UDP_PROTO 				17
-
-#define KLV_VENDOR_DEFAULT		0
-#define KLV_VENDOR_XM			1
-#define WEBSOCKET_HD_LEN		6
-
-#ifdef P2P_MULTIVIF
-#define NET_DEVICE_NUM (3)
-#else
-#define NET_DEVICE_NUM (2)
-#endif
-
-struct ip_header {
-	/* version / header length */
-	uint8_t _v_hl;
-	/* type of service */
-	uint8_t _tos;
-	/* total length */
-	uint16_t _len;
-	/* identification */
-	uint16_t _id;
-	/* fragment offset field */
-	uint16_t _offset;
-	/* time to live */
-	uint8_t _ttl;
-	/* protocol*/
-	uint8_t _proto;
-	/* checksum */
-	uint16_t _chksum;
-	/* source and destination IP addresses */
-	uint32_t src;
-	uint32_t dest;
-} ;
-
-struct tcp_header {
-	uint16_t src;
-	uint16_t dest;
-	uint32_t seqno;
-	uint32_t ackno;
-	uint16_t _hdrlen_rsvd_flags;
-	uint16_t wnd;
-	uint16_t chksum;
-	uint16_t urgp;
-};
-
-struct udp_header {
-	uint16_t src;
-	uint16_t dest;
-	uint16_t len;
-	uint16_t chksum;
-};
-
-struct ip_alive_info {
-	uint8_t idx_used;
-	uint8_t proto; /* 0 for udp and 1 for tcp; */
-	uint16_t src_port;
-	uint16_t dest_port;
-	uint32_t src_ip;
-	uint32_t dest_ip;
-	uint16_t len;
-	uint32_t next_seqno;
-	uint8_t payload[IP_KEEPALIVE_MAX_LEN];
-	uint8_t dest_mac[6];
-};
-
-struct ip_alive_cfg {
-	struct ip_header iphd;
-	struct tcp_header tcphd;
-	struct udp_header udphd;
-	struct ip_alive_info bd;
-	uint8_t aes_key[AES_KEY_LEN];
-	uint8_t aes_iv[AES_IV_LEN];
-	uint8_t klv_vendor; /* stands for different vendor's keep-alive resolution; */
-};
-#endif /* CONFIG_BES2600_KEEP_ALIVE */
 
 struct bes2600_common {
 	struct bes2600_debug_common	*debug;
@@ -404,14 +218,6 @@ struct bes2600_common {
 	struct wsm_cbc			wsm_cbc;
 	atomic_t			tx_lock;
 	u32				pending_frame_id;
-#ifdef CONFIG_BES2600_TESTMODE
-	/* Device Power Range */
-	struct wsm_tx_power_range       txPowerRange[2];
-	/* Advance Scan */
-	struct advance_scan_elems	advanceScanElems;
-	bool				enable_advance_scan;
-	struct delayed_work		advance_scan_timeout;
-#endif /* CONFIG_BES2600_TESTMODE */
 
 	/* WSM debug */
 	int				wsm_enable_wsm_dumps;
@@ -467,39 +273,10 @@ struct bes2600_common {
 	int				if_id_selected;
 	u32				key_map;
 	struct wsm_add_key		keys[WSM_KEY_MAX_INDEX + 1];
-#ifdef MCAST_FWDING
-	struct wsm_buf		wsm_release_buf[WSM_MAX_BUF];
-	u8			buf_released;
-#endif
-#ifdef ROAM_OFFLOAD
-	u8				auto_scanning;
-	u8				frame_rcvd;
-	u8				num_scanchannels;
-	u8				num_2g_channels;
-	u8				num_5g_channels;
-	struct wsm_scan_ch		scan_channels[48];
-	struct sk_buff 			*beacon;
-	struct sk_buff 			*beacon_bkp;
-	struct bes2600_testframe 	testframe;
-#endif /*ROAM_OFFLOAD*/
-#ifdef CONFIG_BES2600_TESTMODE
-	struct bes2600_testframe test_frame;
-	struct bes_tsm_stats		tsm_stats;
-	struct bes2600_tsm_info		tsm_info;
-	spinlock_t			tsm_lock;
-	struct bes2600_start_stop_tsm	start_stop_tsm;
-#endif /* CONFIG_BES2600_TESTMODE */
 	u8      connected_sta_cnt;
 	u16     vif0_throttle;
 	u16     vif1_throttle;
 	int     scan_switch_if_id;
-#ifdef CONFIG_BES2600_WAPI_SUPPORT
-	int     last_ins_wapi_usk_id;
-	int     last_del_wapi_usk_id;
-#endif
-#ifdef CONFIG_BES2600_TESTMODE
-	struct semaphore        vendor_rf_cmd_replay_sema;
-#endif
 
 	/* member for coexistence */
 	struct work_struct coex_work;
@@ -511,10 +288,6 @@ struct bes2600_common {
 
 	/* member for tx loop */
 	struct bes2600_tx_loop tx_loop;
-
-#ifdef CONFIG_BES2600_KEEP_ALIVE
-	struct ip_alive_cfg iac[NUM_IP_FRAMES];
-#endif
 };
 
 /* Virtual Interface State. One copy per VIF */
@@ -548,9 +321,6 @@ struct bes2600_vif {
 	int				beacon_int;
 	size_t				ssid_length;
 	u8				ssid[IEEE80211_MAX_SSID_LEN];
-#ifdef HIDDEN_SSID
-	bool				hidden_ssid;
-#endif
 	bool				listening;
 	struct wsm_rx_filter		rx_filter;
 	struct wsm_beacon_filter_table	bf_table;
@@ -560,9 +330,6 @@ struct bes2600_vif {
 	struct wsm_broadcast_addr_filter	broadcast_filter;
 	bool				disable_beacon_filter;
 	struct wsm_arp_ipv4_filter      filter4;
-#ifdef IPV6_FILTERING
-	struct wsm_ndp_ipv6_filter 	filter6;
-#endif /*IPV6_FILTERING*/
 	struct work_struct		update_filtering_work;
 	struct work_struct		set_beacon_wakeup_period_work;
 	struct bes2600_pm_state_vif	pm_state_vif;
@@ -629,17 +396,9 @@ struct bes2600_vif {
 
 	/* ROC implementation */
 	struct delayed_work		pending_offchanneltx_work;
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	/* Workaround for WFD testcase 6.1.10*/
-	struct work_struct	linkid_reset_work;
-	u8			action_frame_sa[ETH_ALEN];
-	u8			action_linkid;
-#endif
 	bool			htcap;
-#ifdef  AP_HT_CAP_UPDATE
         u16                     ht_info;
         struct work_struct      ht_info_update_work;
-#endif
 	bool pmf;
 
     u32 hw_value;
@@ -667,9 +426,6 @@ struct bes2600_sta_priv {
 };
 enum bes2600_data_filterid {
 	IPV4ADDR_FILTER_ID = 0,
-#ifdef IPV6_FILTERING
-	IPV6ADDR_FILTER_ID,
-#endif /*IPV6_FILTERING*/
 };
 
 static inline
@@ -754,54 +510,6 @@ static inline int cw12xx_get_nr_hw_ifaces(struct bes2600_common *hw_priv)
 	}
 }
 
-#ifdef CONFIG_BES2600_KEEP_ALIVE
-/* IPV4 host addr info */
-struct ipv4_addr_info {
-	u8 filter_mode;
-	u8 address_mode;
-	u8 ipv4[4];
-};
-
-/* tcp keep alive test period */
-struct MIB_TCP_KEEP_ALIVE_PERIOD {
-	u16 TcpKeepAlivePeriod; /* in seconds */
-	u8  EncrType; /* (ex. WSM_KEY_TYPE_WEP_DEFAULT) */
-	u8  Reserved;
-};
-
-#ifdef VENDOR_XM_KEEPALIVE
-struct ip_alive_satus {
-	bool udp;
-	bool tcp;
-};
-
-void bes2600_get_keepalive_info(struct bes2600_common *hw_priv, struct ip_alive_satus *status);
-#endif
-
-int bes2600_set_ip_offload(struct bes2600_common *hw_priv,
-					    struct bes2600_vif *priv,
-					    struct ip_alive_cfg *tac,
-					    u16 idx);
-
-int bes2600_del_ip_offload(struct bes2600_common *hw_priv,
-					    struct bes2600_vif *priv,
-					    u8 stream_idx);
-
-int bes2600_en_ip_offload(struct bes2600_common *hw_priv,
-					    struct bes2600_vif *priv,
-					    u16 period_in_s);
-int bes2600_set_ipv4addrfilter(struct bes2600_common *hw_priv, u8 *data, int if_id);
-#endif /* CONFIG_BES2600_KEEP_ALIVE */
-
-#ifdef IPV6_FILTERING
-/* IPV6 host addr info */
-struct ipv6_addr_info {
-	u8 filter_mode;
-	u8 address_mode;
-	u16 ipv6[8];
-};
-#endif /*IPV6_FILTERING*/
-
 /* interfaces for the drivers */
 int bes2600_core_probe(const struct sbus_ops *sbus_ops,
 		      struct sbus_priv *sbus,
@@ -841,10 +549,5 @@ for (									\
 	cw12xx_get_vif_from_ieee80211(hw_priv->vif_list[_i]) : NULL);	\
 	_i++								\
 )
-
-#ifdef CONFIG_BES2600_BT
-int bes2600_btusb_setup_pipes(struct sbus_priv *sbus_priv);
-void bes2600_btusb_uninit(struct usb_interface *interface);
-#endif
 
 #endif /* BES2600_H */

@@ -25,9 +25,6 @@ struct bes2600_debug_common {
 	int ba_acc;
 	int ba_cnt_rx;
 	int ba_acc_rx;
-#ifdef CONFIG_BES2600_ITP
-	struct bes2600_itp itp;
-#endif /* CONFIG_BES2600_ITP */
 };
 
 struct bes2600_debug_priv {
@@ -42,7 +39,6 @@ struct bes2600_debug_priv {
 	int tx_ttl;
 };
 
-#ifdef CONFIG_BES2600_DEBUGFS
 int bes2600_debug_init_common(struct bes2600_common *hw_priv);
 int bes2600_debug_init_priv(struct bes2600_common *hw_priv,
 			   struct bes2600_vif *priv);
@@ -112,80 +108,5 @@ static inline void bes2600_debug_ba(struct bes2600_common *hw_priv,
 }
 
 int bes2600_print_fw_version(struct bes2600_common *hw_priv, u8* buf, size_t len);
-
-#else /* CONFIG_BES2600_DEBUGFS */
-
-static inline int bes2600_debug_init_common(struct bes2600_common *hw_priv)
-{
-	return 0;
-}
-
-static inline int bes2600_debug_init_priv(struct bes2600_common *hw_priv,
-			   struct bes2600_vif *priv)
-{
-	return 0;
-}
-
-static inline void bes2600_debug_release_common(struct bes2600_common *hw_priv)
-{
-}
-
-static inline void bes2600_debug_release_priv(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_txed(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_txed_agg(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_txed_multi(struct bes2600_vif *priv,
-					   int count)
-{
-}
-
-static inline void bes2600_debug_rxed(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_rxed_agg(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_tx_cache_miss(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_tx_align(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_tx_ttl(struct bes2600_vif *priv)
-{
-}
-
-static inline void bes2600_debug_tx_burst(struct bes2600_common *hw_priv)
-{
-}
-
-static inline void bes2600_debug_rx_burst(struct bes2600_common *hw_priv)
-{
-}
-
-static inline void bes2600_debug_ba(struct bes2600_common *hw_priv,
-				   int ba_cnt, int ba_acc, int ba_cnt_rx,
-				   int ba_acc_rx)
-{
-}
-
-static inline int bes2600_print_fw_version(struct bes2600_common *hw_priv, u8* buf, size_t len)
-{
-	return 0;
-}
-
-#endif /* CONFIG_BES2600_DEBUGFS */
 
 #endif /* BES2600_DEBUG_H_INCLUDED */

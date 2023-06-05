@@ -28,7 +28,6 @@
 #include "bes2600_log.h"
 #include "bes_pwr.h"
 
-#define TXRX_OPT_CLOSE_EDCA     0
 #define TXRX_OPT_EDCA_MAX_LEVEL 4
 #define TX_AVG_TIME_COUNT       10
 #define TXRX_OPT_PEROID         500
@@ -86,18 +85,8 @@ void bes2600_clear_tx_ac_delta_time(int ac)
 
 void bes2600_add_tx_ac_delta_time(int ac, uint32_t del_time)
 {
-#if 0
-	if (tx_queue_arr[ac] >= (TX_AVG_TIME_COUNT - 1)) {
-		static int num = 0;
-		if ((num ++ % 10) == 0)
-			bes2600_info(BES2600_DBG_TXRX_LVL, "%s %d %d %d %d %d del=%d\n\r", __func__, tx_delta_time_arr[ac][0],
-				     tx_delta_time_arr[ac][2],  tx_delta_time_arr[ac][4],  tx_delta_time_arr[ac][6],
-				     tx_delta_time_arr[ac][8], del_time);
-	}
-#endif
 	tx_delta_time_arr[ac][tx_queue_arr[ac]] = del_time;
 	tx_queue_arr[ac] = (tx_queue_arr[ac] >= (TX_AVG_TIME_COUNT - 1)) ? 0 : (tx_queue_arr[ac] + 1);
-
 }
 
 
@@ -348,9 +337,6 @@ void bes2600_dynamic_opt_rxtx(struct bes2600_common *hw_priv, struct bes2600_vif
 
 		}
 	}
-#if TXRX_OPT_CLOSE_EDCA
-	level = 0;
-#endif
 	if (level > TXRX_OPT_EDCA_MAX_LEVEL)
 		level = TXRX_OPT_EDCA_MAX_LEVEL;
 
@@ -387,11 +373,7 @@ txrx_opt_clear:
 
 static struct bes2600_common *txrx_hw_priv = NULL;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,15,0)
 static void txrx_opt_timer_callback(struct timer_list* data)
-#else
-static void txrx_opt_timer_callback(unsigned long data)
-#endif
 {
 	bes2600_dbg(BES2600_DBG_TXRX, "####Timer callback function Called time = %lu\n", jiffies);
 	queue_work(txrx_hw_priv->workqueue, &txrx_hw_priv->dynamic_opt_txrx_work);
@@ -436,13 +418,7 @@ int txrx_opt_timer_init(struct bes2600_common *hw_priv)
 	if (!txrx_hw_priv) {
 		txrx_hw_priv = hw_priv;
 		bes2600_info(BES2600_DBG_TXRX, "####Timer init hw_priv = %p\n", txrx_hw_priv);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
 		timer_setup(&hw_priv->txrx_opt_timer, txrx_opt_timer_callback, 0);
-#else
-		init_timer(&hw_priv->txrx_opt_timer);
-		hw_priv->txrx_opt_timer.function = txrx_opt_timer_callback;
-		hw_priv->txrx_opt_timer.data = 0;
-#endif
 		bes2600_set_txrx_opt_default_param(hw_priv);
 	}
 

@@ -58,11 +58,8 @@ int bes2600_remain_on_channel(struct ieee80211_hw *hw,
 				 int duration,
 				 enum ieee80211_roc_type type);
 
-int bes2600_cancel_remain_on_channel(struct ieee80211_hw *hw
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-	, struct ieee80211_vif *vif
-#endif
-	);
+int bes2600_cancel_remain_on_channel(struct ieee80211_hw *hw,
+				     struct ieee80211_vif *vif);
 
 int bes2600_set_arpreply(struct ieee80211_hw *hw, struct ieee80211_vif *vif);
 
@@ -114,11 +111,7 @@ int bes2600_disable_listening(struct bes2600_vif *priv);
 int bes2600_set_uapsd_param(struct bes2600_vif *priv,
 				const struct wsm_edca_params *arg);
 void bes2600_ba_work(struct work_struct *work);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0))
 void bes2600_ba_timer(struct timer_list *t);
-#else
-void bes2600_ba_timer(unsigned long arg);
-#endif
 const u8 *bes2600_get_ie(u8 *start, size_t len, u8 ie);
 int bes2600_vif_setup(struct bes2600_vif *priv);
 int bes2600_setup_mac_pvif(struct bes2600_vif *priv);
@@ -126,21 +119,6 @@ void bes2600_iterate_vifs(void *data, u8 *mac,
 			 struct ieee80211_vif *vif);
 void bes2600_rem_chan_timeout(struct work_struct *work);
 int bes2600_set_macaddrfilter(struct bes2600_common *hw_priv, struct bes2600_vif *priv, u8 *data);
-#ifdef IPV6_FILTERING
-int bes2600_set_na(struct ieee80211_hw *hw,
-			struct ieee80211_vif *vif);
-#endif /*IPV6_FILTERING*/
-#ifdef CONFIG_BES2600_TESTMODE
-void bes2600_device_power_calc(struct bes2600_common *priv,
-			      s16 max_output_power, s16 fe_cor, u32 band);
-int bes2600_testmode_cmd(struct ieee80211_hw *hw, struct ieee80211_vif *vif, void *data, int len);
-int bes2600_testmode_event(struct wiphy *wiphy, const u32 msg_id,
-			 const void *data, int len, gfp_t gfp);
-int bes2600_get_tx_power_range(struct ieee80211_hw *hw);
-int bes2600_get_tx_power_level(struct ieee80211_hw *hw);
-#endif /* CONFIG_BES2600_TESTMODE */
-#ifdef CONFIG_BES2600_WLAN_BES
 int bes2600_wifi_start(struct bes2600_common *hw_priv);
 int bes2600_wifi_stop(struct bes2600_common *hw_priv);
-#endif
 #endif /* STA_H_INCLUDED */

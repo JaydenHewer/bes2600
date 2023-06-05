@@ -90,10 +90,4 @@ void bes2600_free_key(struct bes2600_common *hw_priv, int idx);
 void bes2600_free_keys(struct bes2600_common *hw_priv);
 int bes2600_upload_keys(struct bes2600_vif *priv);
 
-/* ******************************************************************** */
-/* Workaround for WFD test case 6.1.10					*/
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-void bes2600_link_id_reset(struct work_struct *work);
-#endif
-
 #endif /* BES2600_TXRX_H */

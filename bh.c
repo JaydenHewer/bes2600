@@ -27,9 +27,7 @@
 
 static int bes2600_bh(void *arg);
 
-#ifdef CONFIG_BES2600_WLAN_SDIO
 extern void sdio_work_debug(struct sbus_priv *self);
-#endif
 
 /* TODO: Verify these numbers with WSM specification. */
 #define DOWNLOAD_BLOCK_SIZE_WR	(0x1000 - 4)
@@ -49,10 +47,6 @@ enum bes2600_bh_pm_state {
 
 typedef int (*bes2600_wsm_handler)(struct bes2600_common *hw_priv,
 	u8 *data, size_t size);
-
-#ifdef MCAST_FWDING
-int wsm_release_buffer_to_fw(struct bes2600_vif *priv, int count);
-#endif
 
 static void bes2600_bh_work(struct work_struct *work)
 {
@@ -76,13 +70,7 @@ int bes2600_register_bh(struct bes2600_common *hw_priv)
 
 	bes2600_info(BES2600_DBG_BH, "[BH] register.\n");
 
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
-#ifdef WIFI_BT_COEXIST_EPTA_FDD
-	coex_init_mode(hw_priv, WIFI_COEX_MODE_FDD_BIT);
-#else
 	coex_init_mode(hw_priv, 0);
-#endif
-#endif
 	atomic_set(&hw_priv->bh_rx, 0);
 	atomic_set(&hw_priv->bh_tx, 0);
 	atomic_set(&hw_priv->bh_term, 0);
@@ -99,9 +87,7 @@ int bes2600_register_bh(struct bes2600_common *hw_priv)
 
 void bes2600_unregister_bh(struct bes2600_common *hw_priv)
 {
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
 	coex_deinit_mode(hw_priv);
-#endif
 
 	atomic_add(1, &hw_priv->bh_term);
 	wake_up(&hw_priv->bh_wq);
@@ -145,29 +131,11 @@ EXPORT_SYMBOL(bes2600_bh_wakeup);
 
 int bes2600_bh_suspend(struct bes2600_common *hw_priv)
 {
-#ifdef MCAST_FWDING
-	int i =0;
-	struct bes2600_vif *priv = NULL;
-#endif
-
 	bes2600_dbg(BES2600_DBG_BH, "[BH] suspend.\n");
 	if (hw_priv->bh_error) {
 		wiphy_warn(hw_priv->hw->wiphy, "BH error -- can't suspend\n");
 		return -EINVAL;
 	}
-
-#ifdef MCAST_FWDING
- 	bes2600_for_each_vif(hw_priv, priv, i) {
-		if (!priv)
-			continue;
-		if ( (priv->multicast_filter.enable)
-			&& (priv->join_status == BES2600_JOIN_STATUS_AP) ) {
-			wsm_release_buffer_to_fw(priv,
-				(hw_priv->wsm_caps.numInpChBufs - 1));
-			break;
-		}
-	}
-#endif
 
 	atomic_set(&hw_priv->bh_suspend, BES2600_BH_SUSPEND);
 	wake_up(&hw_priv->bh_wq);
@@ -181,11 +149,6 @@ int bes2600_bh_resume(struct bes2600_common *hw_priv)
 {
 	int ret;
 
-#ifdef MCAST_FWDING
-	int i =0;
-	struct bes2600_vif *priv = NULL;
-#endif
-
 	bes2600_dbg(BES2600_DBG_BH, "[BH] resume.\n");
 	if (hw_priv->bh_error) {
 		wiphy_warn(hw_priv->hw->wiphy, "BH error -- can't resume\n");
@@ -197,20 +160,6 @@ int bes2600_bh_resume(struct bes2600_common *hw_priv)
 	ret = wait_event_timeout(hw_priv->bh_evt_wq, hw_priv->bh_error ||
 		(BES2600_BH_RESUMED == atomic_read(&hw_priv->bh_suspend)),
 		1 * HZ) ? 0 : -ETIMEDOUT;
-
-#ifdef MCAST_FWDING
-	bes2600_for_each_vif(hw_priv, priv, i) {
-		if (!priv)
-			continue;
-		if ((priv->join_status == BES2600_JOIN_STATUS_AP)
-				&& (priv->multicast_filter.enable)) {
-			u8 count = 0;
-			WARN_ON(wsm_request_buffer_request(priv, &count));
-			bes2600_dbg(BES2600_DBG_BH, "[BH] BH resume. Reclaim Buff %d \n",count);
-			break;
-		}
-	}
-#endif
 
 	return ret;
 }
@@ -258,143 +207,6 @@ int wsm_release_vif_tx_buffer(struct bes2600_common *hw_priv, int if_id,
 		ret = -1;
 	return ret;
 }
-#ifdef MCAST_FWDING
-int wsm_release_buffer_to_fw(struct bes2600_vif *priv, int count)
-{
-	int i;
-	u8 flags;
-	struct wsm_buf *buf;
-	size_t buf_len;
-	struct wsm_hdr *wsm;
-	struct bes2600_common *hw_priv = priv->hw_priv;
-
-#if 1
-	if (priv->join_status != BES2600_JOIN_STATUS_AP) {
-		return 0;
-	}
-#endif
-	bes2600_dbg(BES2600_DBG_BH, "Rel buffer to FW %d, %d\n", count, hw_priv->hw_bufs_used);
-
-	for (i = 0; i < count; i++) {
-		if ((hw_priv->hw_bufs_used + 1) < hw_priv->wsm_caps.numInpChBufs) {
-			flags = i ? 0: 0x1;
-
-			wsm_alloc_tx_buffer(hw_priv);
-
-			buf = &hw_priv->wsm_release_buf[i];
-			buf_len = buf->data - buf->begin;
-
-			/* Add sequence number */
-			wsm = (struct wsm_hdr *)buf->begin;
-			BUG_ON(buf_len < sizeof(*wsm));
-
-			wsm->id &= __cpu_to_le32(
-				~WSM_TX_SEQ(WSM_TX_SEQ_MAX));
-			wsm->id |= cpu_to_le32(
-				WSM_TX_SEQ(hw_priv->wsm_tx_seq[WSM_TXRX_SEQ_IDX(wsm->id)]));
-
-			bes2600_dbg(BES2600_DBG_BH, "REL %d\n", hw_priv->wsm_tx_seq[WSM_TXRX_SEQ_IDX(wsm->id)]);
-			if (WARN_ON(bes2600_data_write(hw_priv,
-				buf->begin, buf_len))) {
-				break;
-			}
-			hw_priv->buf_released = 1;
-			hw_priv->wsm_tx_seq[WSM_TXRX_SEQ_IDX(wsm->id)] =
-				(hw_priv->wsm_tx_seq[WSM_TXRX_SEQ_IDX(wsm->id)] + 1) & WSM_TX_SEQ_MAX;
-		} else
-			break;
-	}
-
-	if (i == count) {
-		return 0;
-	}
-
-	/* Should not be here */
-	bes2600_err(BES2600_DBG_BH, "[BH] Less HW buf %d,%d.\n", hw_priv->hw_bufs_used,
-			hw_priv->wsm_caps.numInpChBufs);
-	WARN_ON(1);
-
-	return -1;
-}
-#endif
-
-#if 0
-static struct sk_buff *bes2600_get_skb(struct bes2600_common *hw_priv, size_t len)
-{
-	struct sk_buff *skb;
-	size_t alloc_len = (len > SDIO_BLOCK_SIZE) ? len : SDIO_BLOCK_SIZE;
-
-	if (len > SDIO_BLOCK_SIZE || !hw_priv->skb_cache) {
-		skb = dev_alloc_skb(alloc_len
-				+ WSM_TX_EXTRA_HEADROOM
-				+ 8  /* TKIP IV */
-				+ 12 /* TKIP ICV + MIC */
-				- 2  /* Piggyback */);
-		/* In AP mode RXed SKB can be looped back as a broadcast.
-		 * Here we reserve enough space for headers. */
-		skb_reserve(skb, WSM_TX_EXTRA_HEADROOM
-				+ 8 /* TKIP IV */
-				- WSM_RX_EXTRA_HEADROOM);
-	} else {
-		skb = hw_priv->skb_cache;
-		hw_priv->skb_cache = NULL;
-	}
-	return skb;
-}
-
-static void bes2600_put_skb(struct bes2600_common *hw_priv, struct sk_buff *skb)
-{
-	if (hw_priv->skb_cache)
-		dev_kfree_skb(skb);
-	else
-		hw_priv->skb_cache = skb;
-}
-
-static int bes2600_bh_read_ctrl_reg(struct bes2600_common *hw_priv,
-					  u16 *ctrl_reg)
-{
-	int ret;
-
-	ret = bes2600_reg_read_16(hw_priv,
-			ST90TDS_CONTROL_REG_ID, ctrl_reg);
-	if (ret) {
-		ret = bes2600_reg_read_16(hw_priv,
-				ST90TDS_CONTROL_REG_ID, ctrl_reg);
-		if (ret)
-			bes2600_err(BES2600_DBG_BH, "[BH] Failed to read control register.\n");
-	}
-
-	return ret;
-}
-
-static int bes2600_device_wakeup(struct bes2600_common *hw_priv)
-{
-	u16 ctrl_reg;
-	int ret;
-
-	bes2600_dbg(BES2600_DBG_BH, "[BH] Device wakeup.\n");
-
-	/* To force the device to be always-on, the host sets WLAN_UP to 1 */
-	ret = bes2600_reg_write_16(hw_priv, ST90TDS_CONTROL_REG_ID,
-			ST90TDS_CONT_WUP_BIT);
-	if (WARN_ON(ret))
-		return ret;
-
-	ret = bes2600_bh_read_ctrl_reg(hw_priv, &ctrl_reg);
-	if (WARN_ON(ret))
-		return ret;
-
-	/* If the device returns WLAN_RDY as 1, the device is active and will
-	 * remain active. */
-	if (ctrl_reg & ST90TDS_CONT_RDY_BIT) {
-		bes2600_dbg(BES2600_DBG_BH, "[BH] Device awake.\n");
-		return 1;
-	}
-
-	return 0;
-}
-
-#endif
 
 /* Must be called from BH thraed. */
 void bes2600_enable_powersave(struct bes2600_vif *priv,
@@ -405,503 +217,7 @@ void bes2600_enable_powersave(struct bes2600_vif *priv,
 	priv->powersave_enabled = enable;
 }
 
-#if 0
-#define INTERRUPT_WORKAROUND
-static int bes2600_bh(void *arg)
-{
-	struct bes2600_common *hw_priv = arg;
-	struct bes2600_vif *priv = NULL;
-	struct sk_buff *skb_rx = NULL;
-	size_t read_len = 0;
-	int rx, tx, term, suspend;
-	struct wsm_hdr *wsm;
-	size_t wsm_len;
-	int wsm_id;
-	u8 wsm_seq;
-	int rx_resync = 1;
-	u16 ctrl_reg = 0;
-	int tx_allowed;
-	int pending_tx = 0;
-	int tx_burst;
-	int rx_burst = 0;
-	long status;
-#if defined(CONFIG_BES2600_WSM_DUMPS)
-	size_t wsm_dump_max = -1;
-#endif
-	u32 dummy;
-	bool powersave_enabled;
-	int i;
-	int vif_selected;
-
-	for (;;) {
-		powersave_enabled = 1;
-		spin_lock(&hw_priv->vif_list_lock);
-		bes2600_for_each_vif(hw_priv, priv, i) {
-#ifdef P2P_MULTIVIF
-			if ((i = (CW12XX_MAX_VIFS - 1)) || !priv)
-#else
-			if (!priv)
-#endif
-				continue;
-			powersave_enabled &= !!priv->powersave_enabled;
-		}
-		spin_unlock(&hw_priv->vif_list_lock);
-		if (!hw_priv->hw_bufs_used
-				&& powersave_enabled
-				&& !hw_priv->device_can_sleep
-				&& !atomic_read(&hw_priv->recent_scan)) {
-			status = HZ/8;
-			bes2600_dbg(BES2600_DBG_BH, "[BH] No Device wakedown.\n");
-#ifndef FPGA_SETUP
-			WARN_ON(bes2600_reg_write_16(hw_priv,
-						ST90TDS_CONTROL_REG_ID, 0));
-			hw_priv->device_can_sleep = true;
-#endif
-		} else if (hw_priv->hw_bufs_used)
-			/* Interrupt loss detection */
-			status = HZ/8;
-		else
-			status = HZ/8;
-
-		/* Dummy Read for SDIO retry mechanism*/
-		if (((atomic_read(&hw_priv->bh_rx) == 0) &&
-				(atomic_read(&hw_priv->bh_tx) == 0)))
-			bes2600_reg_read(hw_priv, ST90TDS_CONFIG_REG_ID,
-					&dummy, sizeof(dummy));
-#if defined(CONFIG_BES2600_WSM_DUMPS_SHORT)
-		wsm_dump_max = hw_priv->wsm_dump_max_size;
-#endif /* CONFIG_BES2600_WSM_DUMPS_SHORT */
-
-#ifdef INTERRUPT_WORKAROUND
-				/* If a packet has already been txed to the device then read the
-				   control register for a probable interrupt miss before going
-				   further to wait for interrupt; if the read length is non-zero
-				   then it means there is some data to be received */
-				if (hw_priv->hw_bufs_used) {
-					bes2600_bh_read_ctrl_reg(hw_priv, &ctrl_reg);
-					if(ctrl_reg & ST90TDS_CONT_NEXT_LEN_MASK)
-					{
-						rx = 1;
-						goto test;
-					}
-				}
-#endif
-
-		status = wait_event_interruptible_timeout(hw_priv->bh_wq, ({
-				rx = atomic_xchg(&hw_priv->bh_rx, 0);
-				tx = atomic_xchg(&hw_priv->bh_tx, 0);
-				term = atomic_xchg(&hw_priv->bh_term, 0);
-				suspend = pending_tx ?
-					0 : atomic_read(&hw_priv->bh_suspend);
-				(rx || tx || term || suspend || hw_priv->bh_error);
-			}), status);
-
-		if (status < 0 || term || hw_priv->bh_error)
-			break;
-
-#ifdef INTERRUPT_WORKAROUND
-		if (!status) {
-			bes2600_bh_read_ctrl_reg(hw_priv, &ctrl_reg);
-			if(ctrl_reg & ST90TDS_CONT_NEXT_LEN_MASK)
-			{
-				bes2600_err(BES2600_DBG_BH, "MISS 1\n");
-				rx = 1;
-				goto test;
-			}
-		}
-#endif
-		if (!status && hw_priv->hw_bufs_used) {
-			unsigned long timestamp = jiffies;
-			long timeout;
-			bool pending = false;
-			int i;
-
-			wiphy_warn(hw_priv->hw->wiphy, "Missed interrupt?\n");
-			rx = 1;
-
-			/* Get a timestamp of "oldest" frame */
-			for (i = 0; i < 4; ++i)
-				pending |= bes2600_queue_get_xmit_timestamp(
-						&hw_priv->tx_queue[i],
-						&timestamp, -1,
-						hw_priv->pending_frame_id);
-
-			/* Check if frame transmission is timed out.
-			 * Add an extra second with respect to possible
-			 * interrupt loss. */
-			timeout = timestamp +
-					WSM_CMD_LAST_CHANCE_TIMEOUT +
-					1 * HZ  -
-					jiffies;
-
-			/* And terminate BH tread if the frame is "stuck" */
-			if (pending && timeout < 0) {
-				//wiphy_warn(priv->hw->wiphy,
-				//	"Timeout waiting for TX confirm.\n");
-				bes2600_info(BES2600_DBG_BH, "bes2600_bh: Timeout waiting for TX confirm.\n");
-				break;
-			}
-
-#if defined(CONFIG_BES2600_DUMP_ON_ERROR)
-			BUG_ON(1);
-#endif /* CONFIG_BES2600_DUMP_ON_ERROR */
-		} else if (!status) {
-			if (!hw_priv->device_can_sleep
-					&& !atomic_read(&hw_priv->recent_scan)) {
-				bes2600_dbg(BES2600_DBG_BH, "[BH] Device wakedown. Timeout.\n");
-#ifndef FPGA_SETUP
-				WARN_ON(bes2600_reg_write_16(hw_priv,
-						ST90TDS_CONTROL_REG_ID, 0));
-				hw_priv->device_can_sleep = true;
-#endif
-			}
-			continue;
-		} else if (suspend) {
-			bes2600_dbg(BES2600_DBG_BH, "[BH] Device suspend.\n");
-			powersave_enabled = 1;
-			spin_lock(&hw_priv->vif_list_lock);
-			bes2600_for_each_vif(hw_priv, priv, i) {
-#ifdef P2P_MULTIVIF
-				if ((i = (CW12XX_MAX_VIFS - 1)) || !priv)
-#else
-				if (!priv)
-#endif
-					continue;
-				powersave_enabled &= !!priv->powersave_enabled;
-			}
-			spin_unlock(&hw_priv->vif_list_lock);
-			if (powersave_enabled) {
-				bes2600_dbg(BES2600_DBG_BH, "[BH] No Device wakedown. Suspend.\n");
-#ifndef FPGA_SETUP
-				WARN_ON(bes2600_reg_write_16(hw_priv,
-						ST90TDS_CONTROL_REG_ID, 0));
-				hw_priv->device_can_sleep = true;
-#endif
-			}
-
-			atomic_set(&hw_priv->bh_suspend, BES2600_BH_SUSPENDED);
-			wake_up(&hw_priv->bh_evt_wq);
-			status = wait_event_interruptible(hw_priv->bh_wq,
-					BES2600_BH_RESUME == atomic_read(
-						&hw_priv->bh_suspend));
-			if (status < 0) {
-				wiphy_err(hw_priv->hw->wiphy,
-					"%s: Failed to wait for resume: %ld.\n",
-					__func__, status);
-				break;
-			}
-			bes2600_dbg(BES2600_DBG_BH, "[BH] Device resume.\n");
-			atomic_set(&hw_priv->bh_suspend, BES2600_BH_RESUMED);
-			wake_up(&hw_priv->bh_evt_wq);
-			atomic_add(1, &hw_priv->bh_rx);
-			continue;
-		}
-
-test:
-		tx += pending_tx;
-		pending_tx = 0;
-
-		if (rx) {
-			size_t alloc_len;
-			u8 *data;
-
-#ifdef INTERRUPT_WORKAROUND
-			if(!(ctrl_reg & ST90TDS_CONT_NEXT_LEN_MASK))
-#endif
-			if (WARN_ON(bes2600_bh_read_ctrl_reg(
-					hw_priv, &ctrl_reg)))
-				break;
-rx:
-			read_len = (ctrl_reg & ST90TDS_CONT_NEXT_LEN_MASK) * 2;
-			if (!read_len) {
-				rx_burst = 0;
-				goto tx;
-			}
-
-			if (WARN_ON((read_len < sizeof(struct wsm_hdr)) ||
-					(read_len > EFFECTIVE_BUF_SIZE))) {
-				bes2600_dbg(BES2600_DBG_BH, "Invalid read len: %d",
-					read_len);
-				break;
-			}
-
-			/* Add SIZE of PIGGYBACK reg (CONTROL Reg)
-			 * to the NEXT Message length + 2 Bytes for SKB */
-			read_len = read_len + 2;
-
-#if defined(CONFIG_BES2600_NON_POWER_OF_TWO_BLOCKSIZES)
-			alloc_len = hw_priv->sbus_ops->align_size(
-					hw_priv->sbus_priv, read_len);
-#else /* CONFIG_BES2600_NON_POWER_OF_TWO_BLOCKSIZES */
-			/* Platform's SDIO workaround */
-			alloc_len = read_len & ~(SDIO_BLOCK_SIZE - 1);
-			if (read_len & (SDIO_BLOCK_SIZE - 1))
-				alloc_len += SDIO_BLOCK_SIZE;
-#endif /* CONFIG_BES2600_NON_POWER_OF_TWO_BLOCKSIZES */
-
-			/* Check if not exceeding BES2600 capabilities */
-			if (WARN_ON_ONCE(alloc_len > EFFECTIVE_BUF_SIZE)) {
-				bes2600_dbg(BES2600_DBG_BH, "Read aligned len: %d\n",
-					alloc_len);
-			}
-
-			skb_rx = bes2600_get_skb(hw_priv, alloc_len);
-			if (WARN_ON(!skb_rx))
-				break;
-
-			skb_trim(skb_rx, 0);
-			skb_put(skb_rx, read_len);
-			data = skb_rx->data;
-			if (WARN_ON(!data))
-				break;
-
-			if (WARN_ON(bes2600_data_read(hw_priv, data, alloc_len)))
-				break;
-
-			/* Piggyback */
-			ctrl_reg = __le16_to_cpu(
-				((__le16 *)data)[alloc_len / 2 - 1]);
-
-			wsm = (struct wsm_hdr *)data;
-			wsm_len = __le32_to_cpu(wsm->len);
-			if (WARN_ON(wsm_len > read_len))
-				break;
-
-#if defined(CONFIG_BES2600_WSM_DUMPS)
-			if (unlikely(hw_priv->wsm_enable_wsm_dumps)) {
-				u16 msgid, ifid;
-				u16 *p = (u16 *)data;
-				msgid = (*(p + 1)) & 0xC3F;
-				ifid  = (*(p + 1)) >> 6;
-				ifid &= 0xF;
-				bes2600_dbg(BES2600_DBG_BH, "[DUMP] <<< msgid 0x%.4X ifid %d len %d\n",
-							msgid, ifid, *p);
-				print_hex_dump_bytes("<-- ",
-					DUMP_PREFIX_NONE,
-					data, min(wsm_len, wsm_dump_max));
-			}
-#endif /* CONFIG_BES2600_WSM_DUMPS */
-
-			wsm_id  = __le32_to_cpu(wsm->id) & 0xFFF;
-			wsm_seq = (__le32_to_cpu(wsm->id) >> 13) & 7;
-
-			skb_trim(skb_rx, wsm_len);
-
-			if (unlikely(wsm_id == 0x0800)) {
-				wsm_handle_exception(hw_priv,
-					 &data[sizeof(*wsm)],
-					wsm_len - sizeof(*wsm));
-				break;
-			} else if (unlikely(!rx_resync)) {
-				if (WARN_ON(wsm_seq != hw_priv->wsm_rx_seq)) {
-#if defined(CONFIG_BES2600_DUMP_ON_ERROR)
-					BUG_ON(1);
-#endif /* CONFIG_BES2600_DUMP_ON_ERROR */
-					break;
-				}
-			}
-			hw_priv->wsm_rx_seq = (wsm_seq + 1) & 7;
-			rx_resync = 0;
-
-			if (wsm_id & 0x0400) {
-				int rc = wsm_release_tx_buffer(hw_priv, 1);
-				if (WARN_ON(rc < 0))
-					break;
-				else if (rc > 0)
-					tx = 1;
-			}
-
-			/* bes2600_wsm_rx takes care on SKB livetime */
-			if (WARN_ON(wsm_handle_rx(hw_priv, wsm_id, wsm,
-						  &skb_rx)))
-				break;
-
-			if (skb_rx) {
-				bes2600_put_skb(hw_priv, skb_rx);
-				skb_rx = NULL;
-			}
-
-			read_len = 0;
-
-			if (rx_burst) {
-				bes2600_debug_rx_burst(hw_priv);
-				--rx_burst;
-				goto rx;
-			}
-		}
-
-tx:
-		BUG_ON(hw_priv->hw_bufs_used > hw_priv->wsm_caps.numInpChBufs);
-		tx_burst = hw_priv->wsm_caps.numInpChBufs -
-			hw_priv->hw_bufs_used;
-		tx_allowed = tx_burst > 0;
-		if (tx && tx_allowed) {
-			size_t tx_len;
-			u8 *data;
-			int ret;
-
-			if (hw_priv->device_can_sleep) {
-				ret = bes2600_device_wakeup(hw_priv);
-				if (WARN_ON(ret < 0))
-					break;
-				else if (ret)
-					hw_priv->device_can_sleep = false;
-				else {
-					/* Wait for "awake" interrupt */
-					pending_tx = tx;
-					continue;
-				}
-			}
-
-			wsm_alloc_tx_buffer(hw_priv);
-			ret = wsm_get_tx(hw_priv, &data, &tx_len, &tx_burst,
-						&vif_selected);
-			if (ret <= 0) {
-				wsm_release_tx_buffer(hw_priv, 1);
-				if (WARN_ON(ret < 0))
-					break;
-			} else {
-				wsm = (struct wsm_hdr *)data;
-				BUG_ON(tx_len < sizeof(*wsm));
-				BUG_ON(__le32_to_cpu(wsm->len) != tx_len);
-
-#if 0 /* count is not implemented */
-				if (ret > 1)
-					atomic_add(1, &hw_priv->bh_tx);
-#else
-				atomic_add(1, &hw_priv->bh_tx);
-#endif
-
-#if defined(CONFIG_BES2600_NON_POWER_OF_TWO_BLOCKSIZES)
-				if (tx_len <= 8)
-					tx_len = 16;
-				tx_len = hw_priv->sbus_ops->align_size(
-						hw_priv->sbus_priv, tx_len);
-#else /* CONFIG_BES2600_NON_POWER_OF_TWO_BLOCKSIZES */
-				/* HACK!!! Platform limitation.
-				* It is also supported by upper layer:
-				* there is always enough space at the
-				* end of the buffer. */
-				if (tx_len & (SDIO_BLOCK_SIZE - 1)) {
-					tx_len &= ~(SDIO_BLOCK_SIZE - 1);
-					tx_len += SDIO_BLOCK_SIZE;
-				}
-#endif /* CONFIG_BES2600_NON_POWER_OF_TWO_BLOCKSIZES */
-
-				/* Check if not exceeding BES2600
-				    capabilities */
-				if (WARN_ON_ONCE(
-				    tx_len > EFFECTIVE_BUF_SIZE)) {
-					bes2600_dbg(BES2600_DBG_BH, "Write aligned len:"
-					" %d\n", tx_len);
-				}
-
-				wsm->id &= __cpu_to_le32(
-						~WSM_TX_SEQ(WSM_TX_SEQ_MAX));
-				wsm->id |= cpu_to_le32(WSM_TX_SEQ(
-						hw_priv->wsm_tx_seq));
-
-				if (WARN_ON(bes2600_data_write(hw_priv,
-				    data, tx_len))) {
-					wsm_release_tx_buffer(hw_priv, 1);
-					break;
-				}
-
-				if (vif_selected != -1) {
-					hw_priv->hw_bufs_used_vif[
-							vif_selected]++;
-				}
-
-#if defined(CONFIG_BES2600_WSM_DUMPS)
-				if (unlikely(hw_priv->wsm_enable_wsm_dumps)) {
-					u16 msgid, ifid;
-					u16 *p = (u16 *)data;
-					msgid = (*(p + 1)) & 0x3F;
-					ifid  = (*(p + 1)) >> 6;
-					ifid &= 0xF;
-					if (msgid == 0x0006) {
-						bes2600_dbg(BES2600_DBG_BH, "[DUMP] >>> "
-								"msgid 0x%.4X "
-								"ifid %d len %d"
-								" MIB 0x%.4X\n",
-								msgid, ifid,
-								*p, *(p + 2));
-					} else {
-						bes2600_dbg(BES2600_DBG_BH, "[DUMP] >>> "
-								"msgid 0x%.4X "
-								"ifid %d "
-								"len %d\n",
-								msgid, ifid,
-								*p);
-					}
-					print_hex_dump_bytes("--> ",
-						DUMP_PREFIX_NONE,
-						data,
-						min(__le32_to_cpu(wsm->len),
-						 wsm_dump_max));
-				}
-#endif /* CONFIG_BES2600_WSM_DUMPS */
-
-				wsm_txed(hw_priv, data);
-				hw_priv->wsm_tx_seq = (hw_priv->wsm_tx_seq + 1)
-						& WSM_TX_SEQ_MAX;
-
-				if (tx_burst > 1) {
-					bes2600_debug_tx_burst(hw_priv);
-					++rx_burst;
-					goto tx;
-				}
-			}
-		}
-
-		if (ctrl_reg & ST90TDS_CONT_NEXT_LEN_MASK)
-			goto rx;
-	}
-
-	if (skb_rx) {
-		bes2600_put_skb(hw_priv, skb_rx);
-		skb_rx = NULL;
-	}
-
-
-	if (!term) {
-		bes2600_dbg(BES2600_DBG_ERROR, "[BH] Fatal error, exitting.\n");
-#if defined(CONFIG_BES2600_DUMP_ON_ERROR)
-		BUG_ON(1);
-#endif /* CONFIG_BES2600_DUMP_ON_ERROR */
-		hw_priv->bh_error = 1;
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-		spin_lock(&hw_priv->vif_list_lock);
-		bes2600_for_each_vif(hw_priv, priv, i) {
-			if (!priv)
-				continue;
-			ieee80211_driver_hang_notify(priv->vif, GFP_KERNEL);
-		}
-		spin_unlock(&hw_priv->vif_list_lock);
-		bes2600_pm_stay_awake(&hw_priv->pm_state, 3*HZ);
-#endif
-		/* TODO: schedule_work(recovery) */
-#ifndef HAS_PUT_TASK_STRUCT
-		/* The only reason of having this stupid code here is
-		 * that __put_task_struct is not exported by kernel. */
-		for (;;) {
-			int status = wait_event_interruptible(hw_priv->bh_wq, ({
-				term = atomic_xchg(&hw_priv->bh_term, 0);
-				(term);
-				}));
-
-			if (status || term)
-				break;
-		}
-#endif
-	}
-	return 0;
-}
-#else
-
-#ifdef CONFIG_BES2600_WLAN_SDIO
 extern int bes2600_bh_read_ctrl_reg(struct bes2600_common *priv, u32 *ctrl_reg);
-#endif
 
 static void bes2600_bh_parse_ipv4_data(struct iphdr *ip)
 {
@@ -988,80 +304,10 @@ static int bes2600_bh_rx_helper(struct bes2600_common *priv, int *tx)
 	int rx = 0;
 	u32 confirm_label = 0x0; /* wsm to mcu cmd cnfirm label */
 
-#if defined(CONFIG_BES2600_WLAN_USB) || defined(CONFIG_BES2600_WLAN_SPI) || defined(BES_SDIO_RX_MULTIPLE_ENABLE)
 	skb = (struct sk_buff *)priv->sbus_ops->pipe_read(priv->sbus_priv);
 	if (!skb)
 		return 0;
 	rx = 1; // always consider rx pipe not empty
-#else
-	u32 ctrl_reg = 0;
-	size_t read_len = 0;
-//	int rx_resync = 1;
-	size_t alloc_len;
-	u8 *data;
-
-	bes2600_bh_read_ctrl_reg(priv, &ctrl_reg);
-
-	read_len = (ctrl_reg & BES_TX_NEXT_LEN_MASK);
-
-	if (!read_len)
-		return 0; /* No more work */
-
-	if (WARN_ON((read_len < sizeof(struct wsm_hdr)) ||
-		    (read_len > EFFECTIVE_BUF_SIZE))) {
-		bes2600_err(BES2600_DBG_BH, "Invalid read len: %zu (%04x)",
-			 read_len, ctrl_reg);
-		goto err;
-	}
-
-	/* more 2 byte is not needed ? */
-#if 0
-	/* Add SIZE of PIGGYBACK reg (CONTROL Reg)
-	 * to the NEXT Message length + 2 Bytes for SKB
-	 */
-	read_len = read_len + 2;
-#endif
-
-	alloc_len = priv->sbus_ops->align_size(
-		priv->sbus_priv, read_len);
-
-	/* Check if not exceeding BES2600 capabilities */
-	if (WARN_ON_ONCE(alloc_len > EFFECTIVE_BUF_SIZE)) {
-		bes2600_dbg(BES2600_DBG_BH, "Read aligned len: %zu\n",
-			 alloc_len);
-	}
-
-	skb = dev_alloc_skb(alloc_len);
-	if (WARN_ON(!skb))
-		goto err;
-
-	skb_trim(skb, 0);
-	skb_put(skb, read_len);
-	data = skb->data;
-	if (WARN_ON(!data))
-		goto err;
-
-	if (WARN_ON(bes2600_data_read(priv, data, alloc_len))) {
-		bes2600_err(BES2600_DBG_BH, "rx blew up, len %zu\n", alloc_len);
-		goto err;
-	}
-
-	/* piggyback is not implemented,
-	 * and only recieve data once
-	 */
-#if 0
-	/* Piggyback */
-	ctrl_reg = __le16_to_cpu(
-		((__le16 *)data)[alloc_len / 2 - 1]);
-
-	/* check if more data need to recv */
-	if (ctrl_reg & ST90TDS_CONT_NEXT_LEN_MASK)
-		rx = 1;
-#else
-	rx = 0;
-#endif
-
-#endif
 
 	wsm = (struct wsm_hdr *)skb->data;
 	wsm_len = __le16_to_cpu(wsm->len);
@@ -1141,13 +387,6 @@ static int bes2600_bh_tx_helper(struct bes2600_common *hw_priv,
 	struct wsm_hdr *wsm;
 	int vif_selected;
 
-#ifdef CONFIG_BES2600_WLAN_USB
-	u32 packet_id;
-	u8 queueId;
-	struct wsm_tx *wsm_info;
-	struct bes2600_queue *queue;
-#endif
-
 	wsm_alloc_tx_buffer(hw_priv);
 	ret = wsm_get_tx(hw_priv, &data, &tx_len, tx_burst, &vif_selected);
 	if (ret <= 0) {
@@ -1162,9 +401,7 @@ static int bes2600_bh_tx_helper(struct bes2600_common *hw_priv,
 	wsm = (struct wsm_hdr *)data;
 	BUG_ON(tx_len < sizeof(*wsm));
 	BUG_ON(__le16_to_cpu(wsm->len) != tx_len);
-#ifdef BES2600_HOST_TIMESTAMP_DEBUG
 	tx_len += 4;
-#endif
 
 	atomic_add(1, &hw_priv->bh_tx);
 
@@ -1181,50 +418,8 @@ static int bes2600_bh_tx_helper(struct bes2600_common *hw_priv,
 	//bes2600_dbg(BES2600_DBG_BH, "usb send buff len:%u.priv->hw_bufs_used:%d.\n", tx_len, priv->hw_bufs_used);
 	bes2600_dbg(BES2600_DBG_BH, "%s id:0x%04x seq:%d\n", __func__,
 		wsm->id, hw_priv->wsm_tx_seq[WSM_TXRX_SEQ_IDX(wsm->id)]);
-#ifdef CONFIG_BES2600_WLAN_USB
-	ret = hw_priv->sbus_ops->pipe_send(hw_priv->sbus_priv, 1, tx_len, data);
-	#if 0
-	int count = 0;
-	while(priv->hw_bufs_used > 1)
-	{
-		mdelay(1);
-		count++;
-		if(count>2)
-			break;
-	}
-	#endif
-	if(ret < 0) {
-		/* requeue packet when send fail */
-		wsm_info = (struct wsm_tx *)data;
-		if (data == hw_priv->wsm_cmd.ptr) {
-			spin_lock(&hw_priv->wsm_cmd.lock);
-			hw_priv->wsm_cmd.ret = 1;
-			hw_priv->wsm_cmd.done = 1;
-			hw_priv->wsm_cmd.arg = NULL;
-			hw_priv->wsm_cmd.ptr = NULL;
-			spin_unlock(&hw_priv->wsm_cmd.lock);
-			wake_up(&hw_priv->wsm_cmd_wq);
-		} else {
-			packet_id =  __le32_to_cpu(wsm_info->packetID);
-			queueId = bes2600_queue_get_queue_id(packet_id);
-			queue = &hw_priv->tx_queue[queueId];
-#ifdef CONFIG_BES2600_TESTMODE
-			bes2600_queue_requeue(hw_priv, queue, packet_id, false);
-#else
-			bes2600_queue_requeue(queue, packet_id, false);
-#endif
-		}
-		wsm_release_tx_buffer(hw_priv, 1);
-		return 0;
-	} else if (vif_selected != -1) {
-		hw_priv->hw_bufs_used_vif[vif_selected]++;
-	}
-#else
-#ifndef BES_SDIO_TX_MULTIPLE_ENABLE
-	if (WARN_ON(bes2600_data_write(data, tx_len))) {
-#else
+
 	if (WARN_ON(hw_priv->sbus_ops->pipe_send(hw_priv->sbus_priv, 1, tx_len, data))) {
-#endif
 		bes2600_err(BES2600_DBG_BH,  "tx blew up, len %zu\n", tx_len);
 		wsm_release_tx_buffer(hw_priv, 1);
 		return -1; /* Error */
@@ -1232,7 +427,6 @@ static int bes2600_bh_tx_helper(struct bes2600_common *hw_priv,
 
 	if (vif_selected != -1)
 		hw_priv->hw_bufs_used_vif[vif_selected] ++;
-#endif
 
 	if (hw_priv->wsm_enable_wsm_dumps)
 		print_hex_dump_bytes("--> ",
@@ -1253,8 +447,6 @@ static int bes2600_bh_tx_helper(struct bes2600_common *hw_priv,
 
 	return 0;
 }
-
-#ifdef KEY_FRAME_SW_RETRY
 
 static inline bool
 ieee80211_is_tcp_pkt(struct sk_buff *skb)
@@ -1302,9 +494,7 @@ int bes2600_bh_sw_process(struct bes2600_common *hw_priv,
 	struct bes2600_queue *queue;
 	u8 queue_id, queue_gen;
 
-#ifdef KEY_FRAME_SW_RETRY
 	long delta_time;
-#endif
 	if (!tx_confirm) {
 		bes2600_err(BES2600_DBG_BH,  "%s tx_confirm is NULL\n", __func__);
 		return 0;
@@ -1359,7 +549,6 @@ int bes2600_bh_sw_process(struct bes2600_common *hw_priv,
 
 	return -1;
 }
-#endif
 
 void bes2600_bh_inc_pending_count(struct bes2600_common *hw_priv, int idx)
 {
@@ -1389,7 +578,6 @@ void bes2600_bh_dec_pending_count(struct bes2600_common *hw_priv, int idx)
 	}
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,15,0)
 void bes2600_bh_mcu_active_monitor(struct timer_list* t)
 {
 	struct bes2600_common *hw_priv = from_timer(hw_priv, t, mcu_mon_timer);
@@ -1398,18 +586,7 @@ void bes2600_bh_mcu_active_monitor(struct timer_list* t)
 				hw_priv->hw_bufs_used, hw_priv->wsm_tx_pending[1]);
 	bes2600_chrdev_wifi_force_close(hw_priv, true);
 }
-#else
-void bes2600_bh_mcu_active_monitor(unsigned long data)
-{
-	struct bes2600_common *hw_priv = (struct bes2600_common *)data;
 
-	bes2600_err(BES2600_DBG_TXRX, "link break between mcu and host, hw_buf_used:%d pending:%d\n", 
-				hw_priv->hw_bufs_used, hw_priv->wsm_tx_pending[1]);
-	bes2600_chrdev_wifi_force_close(hw_priv, true);
-}
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,15,0)
 void bes2600_bh_lmac_active_monitor(struct timer_list* t)
 {
 	struct bes2600_common *hw_priv = from_timer(hw_priv, t, lmac_mon_timer);
@@ -1418,17 +595,6 @@ void bes2600_bh_lmac_active_monitor(struct timer_list* t)
 				hw_priv->hw_bufs_used, hw_priv->wsm_tx_pending[0]);
 	bes2600_chrdev_wifi_force_close(hw_priv, true);
 }
-#else
-void bes2600_bh_lmac_active_monitor(unsigned long data)
-{
-	struct bes2600_common *hw_priv = (struct bes2600_common *)data;
-
-	bes2600_err(BES2600_DBG_TXRX, "link break between lmac and host, hw_buf_used:%d pending:%d\n", 
-				hw_priv->hw_bufs_used, hw_priv->wsm_tx_pending[0]);
-	bes2600_chrdev_wifi_force_close(hw_priv, true);
-}
-#endif
-
 
 #define BH_RX_CONT_LIMIT	3
 #define BH_TX_CONT_LIMIT	20
@@ -1478,19 +644,14 @@ static int bes2600_bh(void *arg)
 			break;
 		}
 		if (!status) {  /* wait_event timed out */
-			#ifdef CONFIG_BES2600_WLAN_BES
 			unsigned long timestamp = jiffies;
 			long timeout;
 			int pending = 0;
 			int i;
-			#endif
 			/* Check to see if we have any outstanding frames */
 			if (hw_priv->hw_bufs_used && (!rx || !tx)) {
 				bes2600_err(BES2600_DBG_BH,  "usedbuf:%u. rx:%u. tx:%u.\n", hw_priv->hw_bufs_used, rx, tx);
-				#ifdef CONFIG_BES2600_WLAN_SDIO
 				sdio_work_debug(hw_priv->sbus_priv);
-				#endif
-				#ifdef CONFIG_BES2600_WLAN_BES
 				bes2600_err(BES2600_DBG_BH,  "Missed interrupt? (%d frames outstanding)\n",
 					   hw_priv->hw_bufs_used);
 				rx = 1;
@@ -1518,15 +679,10 @@ static int bes2600_bh(void *arg)
 						   hw_priv->hw_bufs_used, pending,
 						   timestamp, jiffies);
 				}
-				#endif
 
 				bes2600_chrdev_wifi_force_close(hw_priv, false);
 			}
-#ifdef BES2600_RX_IN_BH
 			goto rx;
-#else
-			goto done;
-#endif
 		} else if (suspend) {
 			bes2600_dbg(BES2600_DBG_BH,  "[BH] Device suspend.\n");
 
@@ -1550,16 +706,10 @@ static int bes2600_bh(void *arg)
 	rx:
 		tx += pending_tx;
 		pending_tx = 0;
-#ifdef BES2600_RX_IN_BH
-#ifdef CONFIG_BES2600_WLAN_SPI
-		if (rx) {
-#endif
 		ret = bes2600_bh_rx_helper(hw_priv, &tx);
 		if (ret < 0) {
 			bes2600_err(BES2600_DBG_BH, "bes2600_bh_rx_helper fail\n");
-			#ifdef CONFIG_BES2600_WLAN_SDIO
 			sdio_work_debug(hw_priv->sbus_priv);
-			#endif
 			// break; // rx error
 			bes2600_chrdev_wifi_force_close(hw_priv, false);
 		}
@@ -1572,10 +722,6 @@ static int bes2600_bh(void *arg)
 		if (rx && (rx_cont < BH_RX_CONT_LIMIT))
 			goto rx;
 		rx_cont = 0;
-#ifdef CONFIG_BES2600_WLAN_SPI
-		}
-#endif
-#endif
 	tx:
 		if (1) {
 
@@ -1589,18 +735,13 @@ static int bes2600_bh(void *arg)
 				/* Buffers full.  Ensure we process tx
 				 * after we handle rx..
 				 */
-				#ifndef CONFIG_BES2600_WLAN_SDIO
-				bes2600_err(BES2600_DBG_BH,  "bh tx not allowed.\n");
-				#endif
 				pending_tx = tx;
 				goto done_rx;
 			}
 			ret = bes2600_bh_tx_helper(hw_priv, &pending_tx, &tx_burst);
 			if (ret < 0) {
 				bes2600_err(BES2600_DBG_BH, "bes2600_bh_tx_helper fail\n");
-				#ifdef CONFIG_BES2600_WLAN_SDIO
 				sdio_work_debug(hw_priv->sbus_priv);
-				#endif
 				break;
 			}
 			if (ret > 0) {
@@ -1612,11 +753,6 @@ static int bes2600_bh(void *arg)
 			if (tx && tx_cont < BH_TX_CONT_LIMIT)
 				goto tx;
 			tx_cont = 0;
-#if 0
-			/* Re-read ctrl reg */
-			if (bes2600_bh_read_ctrl_reg(priv, &ctrl_reg))
-				break;
-#endif
 		}
 
 	done_rx:
@@ -1643,12 +779,9 @@ static int bes2600_bh(void *arg)
 
 	if (!term) {
 		bes2600_err(BES2600_DBG_BH,  "[BH] Fatal error, exiting.\n");
-		#ifdef CONFIG_BES2600_WLAN_SDIO
 		sdio_work_debug(hw_priv->sbus_priv);
-		#endif
 		hw_priv->bh_error = 1;
 		/* TODO: schedule_work(recovery) */
 	}
 	return 0;
 }
-#endif

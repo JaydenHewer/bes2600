@@ -98,26 +98,7 @@ static int bes2600_factory_head_info_check(struct factory_t *factory_data)
 
 static int bes2600_factory_crc_check(struct factory_t *factory_data)
 {
-#ifdef FACTORY_CRC_CHECK
-	u32 cal_crc = 0;
-
-	if (!factory_data) {
-		bes2600_err(BES2600_DBG_FACTORY, "%s NULL pointer err \n", __func__);
-		return -1;
-	}
-
-	cal_crc = factory_crc32((uint8_t *)(&(factory_data->data)), sizeof(factory_data_t));
-	if (factory_data->head.crc != cal_crc) {
-		bes2600_err(BES2600_DBG_CHARDEV,
-			"bes2600 factory check failed, calc_crc:0x%08x factory_crc: 0x%08x\n",
-			cal_crc, factory_data->head.crc);
-		return -1;
-	}
 	return 0;
-
-#else
-	return 0;
-#endif
 }
 
 /**
@@ -157,11 +138,7 @@ static int factory_section_read_file(char *path, void *buffer)
 		return -1;
 	}
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0))
 	ret = kernel_read(fp, buffer, fp->f_inode->i_size, &fp->f_pos);
-#else
-	ret = kernel_read(fp, fp->f_pos, buffer, fp->f_inode->i_size);
-#endif
 
 	filp_close(fp, NULL);
 
@@ -193,11 +170,7 @@ static int factory_section_write_file(char *path, void *buffer, int size)
 		bes2600_info(BES2600_DBG_FACTORY, "BES2600 : can't open %s\n",path);
 		return -1;
 	}
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0))
 	ret = kernel_write(fp, buffer, size, &fp->f_pos);
-#else
-	ret = kernel_write(fp, buffer, size, fp->f_pos);
-#endif
 
 	filp_close(fp,NULL);
 
@@ -468,21 +441,7 @@ static bool bes2600_factory_file_status_read(u8 *file_buffer)
 	uint32_t len;
 	bool ret = true;
 
-#ifdef FACTORY_SAVE_MULTI_PATH
 	factory_temp = bes2600_get_factory_cali_data(file_buffer, &len, FACTORY_PATH);
-	if (!factory_temp) {
-		bes2600_warn(BES2600_DBG_FACTORY, "get factory cali from first path fali\n");
-		factory_temp = bes2600_get_factory_cali_data(file_buffer, &len, FACTORY_DEFAULT_PATH);
-		/* clear the flag of the file in the default path, and then create a new file */
-		if (factory_temp) {
-			((struct factory_t *)factory_temp)->data.tx_power_type = 0xff;
-			((struct factory_t *)factory_temp)->data.freq_cal_flags = 0;
-			((struct factory_t *)factory_temp)->data.tx_power_flags_5G = 0;
-		}
-	}
-#else
-	factory_temp = bes2600_get_factory_cali_data(file_buffer, &len, FACTORY_PATH);
-#endif
 	if (!factory_temp) {
 		bes2600_warn(BES2600_DBG_FACTORY, "get factory data fali, check whether the file exists\n");
 		ret = false;
@@ -855,13 +814,7 @@ static int bes2600_wifi_cali_table_save(u8 *file_buffer, struct factory_t *facto
 		return -ETXTBSY;
 	}
 
-#ifdef FACTORY_SAVE_MULTI_PATH
-	/* avoid trailing characters '\0' */
-	file_buffer[w_size] = 32;
-	ret = factory_section_write_file(FACTORY_PATH, file_buffer, FACTORY_MAX_SIZE);
-#else
 	ret = factory_section_write_file(FACTORY_PATH, file_buffer, w_size);
-#endif
 	if(ret < 0) {
 		bes2600_err(BES2600_DBG_FACTORY, "%s: write failed! ret = %d.", __func__, ret);
 		return ret;

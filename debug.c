@@ -9,15 +9,12 @@
  * published by the Free Software Foundation.
  */
 
-/*Linux version 3.4.0 compilation*/
-//#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,4,0))
-#include<linux/module.h>
-//#endif
+#include <linux/module.h>
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
 #include "bes2600.h"
 #include "debug.h"
-#ifdef CONFIG_BES2600_DEBUGFS
+
 /* join_status */
 static const char * const bes2600_debug_join_status[] = {
 	"passive",
@@ -359,9 +356,7 @@ static ssize_t bes2600_11n_write(struct file *file,
 		ena = 1;
 
 	band[0]->ht_cap.ht_supported = ena;
-#ifdef CONFIG_BES2600_5GHZ_SUPPORT
 	band[1]->ht_cap.ht_supported = ena;
-#endif /* CONFIG_BES2600_5GHZ_SUPPORT */
 
 	return count;
 }
@@ -405,75 +400,6 @@ static const struct file_operations fops_wsm_dumps = {
 	.llseek = default_llseek,
 };
 
-#if defined(CONFIG_BES2600_WSM_DUMPS_SHORT)
-static ssize_t bes2600_short_dump_read(struct file *file,
-	char __user *user_buf, size_t count, loff_t *ppos)
-{
-	struct bes2600_common *hw_priv = file->private_data;
-	char buf[20];
-	size_t size = 0;
-
-	sprintf(buf, "Size: %u\n", hw_priv->wsm_dump_max_size);
-	size = strlen(buf);
-
-	return simple_read_from_buffer(user_buf, count, ppos,
-					buf, size);
-}
-
-static ssize_t bes2600_short_dump_write(struct file *file,
-	const char __user *user_buf, size_t count, loff_t *ppos)
-{
-	struct bes2600_common *priv = file->private_data;
-	char buf[20];
-	unsigned long dump_size = 0;
-
-	if (!count || count > 20)
-		return -EINVAL;
-	if (copy_from_user(buf, user_buf, count))
-		return -EFAULT;
-
-	if (kstrtoul(buf, 10, &dump_size))
-		return -EINVAL;
-
-	priv->wsm_dump_max_size = dump_size;
-
-	return count;
-}
-
-static const struct file_operations fops_short_dump = {
-	.open = bes2600_generic_open,
-	.write = bes2600_short_dump_write,
-	.read = bes2600_short_dump_read,
-	.llseek = default_llseek,
-};
-#endif /* CONFIG_BES2600_WSM_DUMPS_SHORT */
-
-#ifdef BES2600_DUMP_FW_DPD_LOG
-extern void bes2600_get_dpd_log(char **data, size_t *len);
-static ssize_t bes2600_dpd_log_read(struct file *file,
-	char __user *user_buf, size_t count, loff_t *ppos)
-{
-	char empty[] = {'\n', '\0'};
-	char *data;
-	size_t size;
-
-	bes2600_get_dpd_log(&data, &size);
-	if (!data) {
-		data = empty;
-		size = sizeof(empty);
-	}
-
-	return simple_read_from_buffer(user_buf, count, ppos,
-	                               data, size);
-}
-
-static const struct file_operations dpd_log_dump = {
-	.open = bes2600_generic_open,
-	.read = bes2600_dpd_log_read,
-	.llseek = default_llseek,
-};
-#endif /* BES2600_DUMP_FW_DPD_LOG */
-
 int bes2600_debug_init_common(struct bes2600_common *hw_priv)
 {
 	int ret = -ENOMEM;
@@ -507,24 +433,6 @@ int bes2600_debug_init_common(struct bes2600_common *hw_priv)
 	if (!debugfs_create_file("wsm_dumps", S_IWUSR, d->debugfs_phy,
 			hw_priv, &fops_wsm_dumps))
 		goto err;
-
-#if defined(CONFIG_BES2600_WSM_DUMPS_SHORT)
-	if (!debugfs_create_file("wsm_dump_size", S_IRUSR | S_IWUSR,
-			d->debugfs_phy, hw_priv, &fops_short_dump))
-		goto err;
-#endif /* CONFIG_BES2600_WSM_DUMPS_SHORT */
-
-#ifdef CONFIG_BES2600_WOWLAN
-	if (!debugfs_create_file("power_events", S_IRUSR, d->debugfs_phy,
-			hw_priv, &fops_power_busy_events))
-		goto err;
-#endif
-
-#ifdef BES2600_DUMP_FW_DPD_LOG
-	if (!debugfs_create_file("dpd_log", S_IRUSR, d->debugfs_phy,
-			hw_priv, &dpd_log_dump))
-		goto err;
-#endif
 
 	ret = bes2600_itp_init(hw_priv);
 	if (ret)
@@ -686,36 +594,6 @@ static const struct file_operations fops_status_priv = {
 	.owner = THIS_MODULE,
 };
 
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-
-static ssize_t bes2600_hang_write(struct file *file,
-	const char __user *user_buf, size_t count, loff_t *ppos)
-{
-	struct bes2600_vif *priv = file->private_data;
-	struct bes2600_common *hw_priv = cw12xx_vifpriv_to_hwpriv(priv);
-	char buf[1];
-
-	if (!count)
-		return -EINVAL;
-	if (copy_from_user(buf, user_buf, 1))
-		return -EFAULT;
-
-	if (priv->vif) {
-		bes2600_pm_stay_awake(&hw_priv->pm_state, 3*HZ);
-		ieee80211_driver_hang_notify(priv->vif, GFP_KERNEL);
-	} else
-		return -ENODEV;
-
-	return count;
-}
-
-static const struct file_operations fops_hang = {
-	.open = bes2600_generic_open,
-	.write = bes2600_hang_write,
-	.llseek = default_llseek,
-};
-#endif
-
 #define VIF_DEBUGFS_NAME_S 10
 int bes2600_debug_init_priv(struct bes2600_common *hw_priv,
 			   struct bes2600_vif *priv)
@@ -744,12 +622,6 @@ int bes2600_debug_init_priv(struct bes2600_common *hw_priv,
 					    hw_priv->debug->debugfs_phy);
 	if (WARN_ON(!d->debugfs_phy))
 		goto err;
-
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	if (WARN_ON(!debugfs_create_file("hang", S_IWUSR, d->debugfs_phy,
-			priv, &fops_hang)))
-		goto err;
-#endif
 
 	if (!debugfs_create_file("status", S_IRUSR, d->debugfs_phy,
 			priv, &fops_status_priv))
@@ -781,4 +653,3 @@ int bes2600_print_fw_version(struct bes2600_common *hw_priv, u8* buf, size_t len
 			hw_priv->wsm_caps.firmwareVersion,
 			hw_priv->wsm_caps.firmwareBuildNumber);
 }
-#endif

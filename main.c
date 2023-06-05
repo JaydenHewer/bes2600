@@ -9,16 +9,14 @@
  * published by the Free Software Foundation.
  */
 
-/*Linux version 3.4.0 compilation*/
-//#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,4,0))
-#include<linux/module.h>
-//#endif
+#include <linux/module.h>
 #include <linux/init.h>
 #include <linux/firmware.h>
 #include <linux/etherdevice.h>
 #include <linux/vmalloc.h>
 #include <linux/random.h>
 #include <linux/sched.h>
+#include <linux/rfkill-wlan.h>
 #include <net/mac80211.h>
 
 #include "bes2600.h"
@@ -38,39 +36,14 @@
 #include "bes_chardev.h"
 #include "txrx_opt.h"
 
-#ifdef PLAT_ROCKCHIP
-#include <linux/rfkill-wlan.h>
-#endif
-
 MODULE_AUTHOR("Dmitry Tarnyagin <dmitry.tarnyagin@stericsson.com>");
 MODULE_DESCRIPTION("Softmac BES2600 common code");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("bes2600");
 
 static u8 bes2600_mac_template[ETH_ALEN] = {
-#if (GET_MAC_ADDR_METHOD == 2)||(GET_MAC_ADDR_METHOD == 3)
-	0x00, 0x12, 0x34, 0x00, 0x00, 0x00
-#else
 	0x02, 0x80, 0xe1, 0x00, 0x00, 0x00 /* To use macaddr of customers */
-#endif
 };
-
-#if (GET_MAC_ADDR_METHOD == 2) /* To use macaddr and PS Mode of customers */
-#ifndef PATH_WIFI_MACADDR
-#define PATH_WIFI_MACADDR		"/efs/wifi/.mac.info"
-#endif
-#elif (GET_MAC_ADDR_METHOD == 3)
-#define PATH_WIFI_MACADDR_TMP	"/data/.mac.info"
-#endif
-
-#ifdef CUSTOM_FEATURE
-#define PATH_WIFI_PSM_INFO		"/data/.psm.info"
-static int savedpsm = 0;
-#endif
-
-#if defined(CUSTOM_FEATURE) ||(GET_MAC_ADDR_METHOD == 2) || (GET_MAC_ADDR_METHOD == 3)
-int access_file(char *path, char *buffer, int size, int isRead);
-#endif
 
 /* TODO: use rates and channels from the device */
 #define RATETAB_ENT(_rate, _rateid, _flags)		\
@@ -149,8 +122,6 @@ static struct ieee80211_channel bes2600_2ghz_chantable[] = {
 	CHAN2G(14, 2484, 0),
 };
 
-#ifdef CONFIG_BES2600_5GHZ_SUPPORT
-#if 0
 static struct ieee80211_channel bes2600_5ghz_chantable[] = {
 	CHAN5G(34, 0),		CHAN5G(36, 0),
 	CHAN5G(38, 0),		CHAN5G(40, 0),
@@ -172,25 +143,6 @@ static struct ieee80211_channel bes2600_5ghz_chantable[] = {
 	CHAN5G(208, 0),		CHAN5G(212, 0),
 	CHAN5G(216, 0),
 };
-#else
-/* comply with china regulation on 5G */
-static struct ieee80211_channel bes2600_5ghz_chantable[] = {
-	CHAN5G(36, 0),
-	CHAN5G(40, 0),
-	CHAN5G(44, 0),
-	CHAN5G(48, 0),
-	CHAN5G(52, 0),
-	CHAN5G(56, 0),
-	CHAN5G(60, 0),
-	CHAN5G(64, 0),
-	CHAN5G(149, 0),
-	CHAN5G(153, 0),
-	CHAN5G(157, 0),
-	CHAN5G(161, 0),
-	CHAN5G(165, 0),
-};
-#endif
-#endif
 
 static struct ieee80211_supported_band bes2600_band_2ghz = {
 	.channels = bes2600_2ghz_chantable,
@@ -215,7 +167,6 @@ static struct ieee80211_supported_band bes2600_band_2ghz = {
 	},
 };
 
-#ifdef CONFIG_BES2600_5GHZ_SUPPORT
 static struct ieee80211_supported_band bes2600_band_5ghz = {
 	.channels = bes2600_5ghz_chantable,
 	.n_channels = ARRAY_SIZE(bes2600_5ghz_chantable),
@@ -238,7 +189,6 @@ static struct ieee80211_supported_band bes2600_band_5ghz = {
 		},
 	},
 };
-#endif /* CONFIG_BES2600_5GHZ_SUPPORT */
 
 static const unsigned long bes2600_ttl[] = {
 	1 * HZ,	/* VO */
@@ -252,9 +202,7 @@ static const struct ieee80211_iface_limit bes2600_if_limits[] = {
 	{ .max = 1, .types = BIT(NL80211_IFTYPE_AP) |
 			     BIT(NL80211_IFTYPE_P2P_CLIENT) |
 			     BIT(NL80211_IFTYPE_P2P_GO) },
-#ifdef P2P_MULTIVIF
 	{ .max = 1, .types = BIT(NL80211_IFTYPE_P2P_DEVICE) },
-#endif
 };
 
 
@@ -278,10 +226,6 @@ static const struct ieee80211_ops bes2600_ops = {
 	.tx			= bes2600_tx,
 	.hw_scan		= bes2600_hw_scan,
 	.cancel_hw_scan         = bes2600_cancel_hw_scan,
-#ifdef ROAM_OFFLOAD
-	.sched_scan_start	= bes2600_hw_sched_scan_start,
-	.sched_scan_stop	= bes2600_hw_sched_scan_stop,
-#endif /*ROAM_OFFLOAD*/
 	.set_tim		= bes2600_set_tim,
 	.sta_notify		= bes2600_sta_notify,
 	.sta_add		= bes2600_sta_add,
@@ -304,12 +248,6 @@ static const struct ieee80211_ops bes2600_ops = {
 	/*.channel_switch	= bes2600_channel_switch,		*/
 	.remain_on_channel	= bes2600_remain_on_channel,
 	.cancel_remain_on_channel = bes2600_cancel_remain_on_channel,
-#ifdef IPV6_FILTERING
-	//.set_data_filter        = bes2600_set_data_filter,
-#endif /*IPV6_FILTERING*/
-#ifdef CONFIG_BES2600_TESTMODE
-    .testmode_cmd  = bes2600_testmode_cmd,
-#endif
 };
 
 #ifdef CONFIG_PM
@@ -319,67 +257,10 @@ static const struct wiphy_wowlan_support bes2600_wowlan_support = {
 };
 #endif
 
-#ifdef CONFIG_BES2600_WAPI_SUPPORT
-static void bes2600_init_wapi_cipher(struct ieee80211_hw *hw)
-{
-	static struct ieee80211_cipher_scheme wapi_cs = {
-		.cipher = WLAN_CIPHER_SUITE_SMS4,
-		.iftype = BIT(NL80211_IFTYPE_STATION),
-		.hdr_len = 18,
-		.pn_len = 16,
-		.pn_off = 2,
-		.key_idx_off = 0,
-		.key_idx_mask = 0x01,
-		.key_idx_shift = 0,
-		.mic_len = 16
-	};
-
-	hw->cipher_schemes = &wapi_cs;
-	hw->n_cipher_schemes = 1;
-}
-#endif
-
 static void bes2600_get_base_mac(struct bes2600_common *hw_priv)
 {
-#if (GET_MAC_ADDR_METHOD == 1)
-	u8 fixed_mac[ETH_ALEN];
-#endif
-#if (GET_MAC_ADDR_METHOD == 2)||(GET_MAC_ADDR_METHOD == 3) /* To use macaddr of customers */
-	char readmac[17+1]={0,};
-#endif
 	memcpy(hw_priv->addresses[0].addr, bes2600_mac_template, ETH_ALEN);
 
-#if (GET_MAC_ADDR_METHOD == 1)
-	rockchip_wifi_mac_addr(fixed_mac);
-	memcpy(hw_priv->addresses[0].addr, fixed_mac, ETH_ALEN * sizeof(u8));
-	bes2600_info(BES2600_DBG_INIT, "get fixed mac address from flash=[%02x:%02x:%02x:%02x:%02x:%02x]\n", fixed_mac[0], fixed_mac[1],
-				fixed_mac[2], fixed_mac[3], fixed_mac[4], fixed_mac[5]);
-	if(fixed_mac[0] & (0x01)){
-		bes2600_warn(BES2600_DBG_INIT, "The MAC address is not suitable for unicast, change to random MAC\n");
-		memcpy(hw_priv->addresses[0].addr, bes2600_mac_template, ETH_ALEN);
-	}
-
-#elif (GET_MAC_ADDR_METHOD == 2) /* To use macaddr of customers */
-	if(access_file(PATH_WIFI_MACADDR,readmac,17,1) > 0) {
-		sscanf(readmac,"%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
-								(u8 *)&hw_priv->addresses[0].addr[0],
-								(u8 *)&hw_priv->addresses[0].addr[1],
-								(u8 *)&hw_priv->addresses[0].addr[2],
-								(u8 *)&hw_priv->addresses[0].addr[3],
-								(u8 *)&hw_priv->addresses[0].addr[4],
-								(u8 *)&hw_priv->addresses[0].addr[5]);
-	}
-#elif (GET_MAC_ADDR_METHOD == 3)
-	if(access_file(PATH_WIFI_MACADDR_TMP,readmac,17,1) > 0) {
-		sscanf(readmac,"%02X:%02X:%02X:%02X:%02X:%02X",
-								(u8 *)&hw_priv->addresses[0].addr[0],
-								(u8 *)&hw_priv->addresses[0].addr[1],
-								(u8 *)&hw_priv->addresses[0].addr[2],
-								(u8 *)&hw_priv->addresses[0].addr[3],
-								(u8 *)&hw_priv->addresses[0].addr[4],
-								(u8 *)&hw_priv->addresses[0].addr[5]);
-	}
-#endif
 	if (hw_priv->addresses[0].addr[3] == 0 &&
 	    hw_priv->addresses[0].addr[4] == 0 &&
 	    hw_priv->addresses[0].addr[5] == 0)
@@ -392,11 +273,9 @@ static void bes2600_derive_mac(struct bes2600_common *hw_priv)
 	hw_priv->addresses[1].addr[5] =
 			hw_priv->addresses[0].addr[5] + 1;
 
-#ifdef P2P_MULTIVIF
 	memcpy(hw_priv->addresses[2].addr, hw_priv->addresses[1].addr,
 	       ETH_ALEN);
 	hw_priv->addresses[2].addr[4] ^= 0x80;
-#endif
 }
 
 struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
@@ -426,30 +305,13 @@ struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
 	hw_priv->hw = hw;
 	hw_priv->rates = bes2600_rates; /* TODO: fetch from FW */
 	hw_priv->mcs_rates = bes2600_n_rates;
-#ifdef ROAM_OFFLOAD
-	hw_priv->auto_scanning = 0;
-	hw_priv->frame_rcvd = 0;
-	hw_priv->num_scanchannels = 0;
-	hw_priv->num_2g_channels = 0;
-	hw_priv->num_5g_channels = 0;
-#endif /*ROAM_OFFLOAD*/
-#ifdef AP_AGGREGATE_FW_FIX
 	/* Enable block ACK for 4 TID (BE,VI,VI,VO). */
 	/*due to HW limitations*/
 	hw_priv->ba_tid_mask = 0xB1;
-#else
-	/* Enable block ACK for every TID but voice. */
-	hw_priv->ba_tid_mask = 0xFF;//0x3F;
-#endif
 
 	/* Init tx retry limit */
-#ifdef BES2600_TX_RX_OPT
 	hw_priv->long_frame_max_tx_count = 31;
 	hw_priv->short_frame_max_tx_count = 31;
-#else
-	hw_priv->long_frame_max_tx_count = 7;
-	hw_priv->short_frame_max_tx_count = 15;
-#endif
 	hw_priv->hw->max_rate_tries = hw_priv->short_frame_max_tx_count;
 
 	ieee80211_hw_set(hw, SIGNAL_DBM);
@@ -468,22 +330,13 @@ struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
 					  BIT(NL80211_IFTYPE_MESH_POINT) |
 					  BIT(NL80211_IFTYPE_P2P_CLIENT) |
 					  BIT(NL80211_IFTYPE_P2P_GO);
-#ifdef P2P_MULTIVIF
 	hw->wiphy->interface_modes |= BIT(NL80211_IFTYPE_P2P_DEVICE);
-#endif
 
 	/* Support only for limited wowlan functionalities */
 #ifdef CONFIG_PM
 	hw->wiphy->wowlan = &bes2600_wowlan_support;
 #endif
 
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	hw->wiphy->flags |= WIPHY_FLAG_AP_UAPSD;
-#endif /* CONFIG_BES2600_USE_STE_EXTENSIONS */
-
-#if defined(CONFIG_BES2600_DISABLE_BEACON_HINTS)
-	hw->wiphy->flags |= WIPHY_FLAG_DISABLE_BEACON_HINTS;
-#endif
 	hw->wiphy->n_addresses = CW12XX_MAX_VIFS;
 	hw->wiphy->addresses = hw_priv->addresses;
 	hw->wiphy->max_remain_on_channel_duration = 500;
@@ -503,16 +356,10 @@ struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
 	hw->vif_data_size = sizeof(struct bes2600_vif);
 
 	hw->wiphy->bands[NL80211_BAND_2GHZ] = &bes2600_band_2ghz;
-#ifdef CONFIG_BES2600_5GHZ_SUPPORT
 	hw->wiphy->bands[NL80211_BAND_5GHZ] = &bes2600_band_5ghz;
-#endif /* CONFIG_BES2600_5GHZ_SUPPORT */
 
 	/* Channel params have to be cleared before registering wiphy again */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,7,0)
 	for (band = 0; band < NUM_NL80211_BANDS; band++) {
-#else
-	for (band = 0; band < IEEE80211_NUM_BANDS; band++) {
-#endif
 		sband = hw->wiphy->bands[band];
 		if (!sband)
 			continue;
@@ -529,33 +376,17 @@ struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
 	hw->wiphy->iface_combinations = bes2600_if_comb;
 	hw->wiphy->n_iface_combinations = ARRAY_SIZE(bes2600_if_comb);
 
-#ifdef CONFIG_BES2600_WAPI_SUPPORT
-	hw_priv->last_ins_wapi_usk_id = -1;
-	hw_priv->last_del_wapi_usk_id = -1;
-	bes2600_init_wapi_cipher(hw);
-#endif
-
 	SET_IEEE80211_PERM_ADDR(hw, hw_priv->addresses[0].addr);
 
 	spin_lock_init(&hw_priv->vif_list_lock);
 	sema_init(&hw_priv->wsm_cmd_sema, 1);
 	sema_init(&hw_priv->conf_lock, 1);
 	sema_init(&hw_priv->wsm_oper_lock, 1);
-#ifdef CONFIG_BES2600_TESTMODE
-	spin_lock_init(&hw_priv->tsm_lock);
-#endif /*CONFIG_BES2600_TESTMODE*/
 	hw_priv->workqueue = create_singlethread_workqueue("bes2600_wq");
 	sema_init(&hw_priv->scan.lock, 1);
 	INIT_WORK(&hw_priv->scan.work, bes2600_scan_work);
-#ifdef ROAM_OFFLOAD
-	INIT_WORK(&hw_priv->scan.swork, bes2600_sched_scan_work);
-#endif /*ROAM_OFFLOAD*/
 	INIT_DELAYED_WORK(&hw_priv->scan.probe_work, bes2600_probe_work);
 	INIT_DELAYED_WORK(&hw_priv->scan.timeout, bes2600_scan_timeout);
-#ifdef CONFIG_BES2600_TESTMODE
-	INIT_DELAYED_WORK(&hw_priv->advance_scan_timeout,
-		 bes2600_advance_scan_timeout);
-#endif
 	INIT_DELAYED_WORK(&hw_priv->rem_chan_timeout, bes2600_rem_chan_timeout);
 	hw_priv->rtsvalue = 0;
 	spin_lock_init(&hw_priv->rtsvalue_lock);
@@ -566,11 +397,7 @@ struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
 	INIT_WORK(&hw_priv->event_handler, bes2600_event_handler);
 	INIT_WORK(&hw_priv->ba_work, bes2600_ba_work);
 	spin_lock_init(&hw_priv->ba_lock);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0))
 	timer_setup(&hw_priv->ba_timer, bes2600_ba_timer, 0);
-#else
-	setup_timer(&hw_priv->ba_timer, bes2600_ba_timer, (unsigned long)hw_priv);
-#endif
 
 	if (unlikely(bes2600_queue_stats_init(&hw_priv->tx_queue_stats,
 			WLAN_LINK_ID_MAX,
@@ -599,37 +426,16 @@ struct ieee80211_hw *bes2600_init_common(size_t hw_priv_data_len)
 	hw_priv->offchannel_done = 0;
 	wsm_buf_init(&hw_priv->wsm_cmd_buf);
 	spin_lock_init(&hw_priv->wsm_cmd.lock);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0))
 	timer_setup(&hw_priv->mcu_mon_timer, bes2600_bh_mcu_active_monitor, 0);
 	timer_setup(&hw_priv->lmac_mon_timer, bes2600_bh_lmac_active_monitor, 0);
-#else
-	setup_timer(&hw_priv->mcu_mon_timer, bes2600_bh_mcu_active_monitor,(unsigned long)hw_priv);
-	setup_timer(&hw_priv->lmac_mon_timer, bes2600_bh_lmac_active_monitor,(unsigned long)hw_priv);
-#endif
 
 	bes2600_tx_loop_init(hw_priv);
 
-#ifdef CONFIG_BES2600_TESTMODE
-	hw_priv->test_frame.data = NULL;
-	hw_priv->test_frame.len = 0;
-#endif /* CONFIG_BES2600_TESTMODE */
-
-#ifdef CONFIG_BES2600_VENDOR_CMD
 	bes2600_set_vendor_command(hw->wiphy);
-#endif
-
-#if defined(CONFIG_BES2600_WSM_DUMPS_SHORT)
-	hw_priv->wsm_dump_max_size = 20;
-#endif /* CONFIG_BES2600_WSM_DUMPS_SHORT */
 
 	for (i = 0; i < CW12XX_MAX_VIFS; i++)
 		hw_priv->hw_bufs_used_vif[i] = 0;
 
-#ifdef MCAST_FWDING
-       for (i = 0; i < WSM_MAX_BUF; i++)
-               wsm_init_release_buffer_request(hw_priv, i);
-       hw_priv->buf_released = 0;
-#endif
 	hw_priv->vif0_throttle = CW12XX_HOST_VIF0_11BG_THROTTLE;
 	hw_priv->vif1_throttle = CW12XX_HOST_VIF1_11BG_THROTTLE;
 	return hw;
@@ -649,15 +455,6 @@ int bes2600_register_common(struct ieee80211_hw *dev)
 		return err;
 	}
 
-#ifdef CONFIG_BES2600_LEDS
-	err = bes2600_init_leds(priv);
-	if (err) {
-		bes2600_pm_deinit(&hw_priv->pm_state);
-		ieee80211_unregister_hw(dev);
-		return err;
-	}
-#endif /* CONFIG_BES2600_LEDS */
-
 	bes2600_debug_init_common(hw_priv);
 
 	bes2600_info(BES2600_DBG_INIT, "is registered as '%s'\n",
@@ -669,16 +466,8 @@ EXPORT_SYMBOL_GPL(bes2600_register_common);
 void bes2600_free_common(struct ieee80211_hw *dev)
 {
 	/* struct bes2600_common *hw_priv = dev->priv; */
-#ifdef CONFIG_BES2600_TESTMODE
-	struct bes2600_common *hw_priv = dev->priv;
-	kfree(hw_priv->test_frame.data);
-#endif /* CONFIG_BES2600_TESTMODE */
 
-#ifdef CONFIG_BES2600_VENDOR_CMD
 	bes2600_vendor_command_detach(dev->wiphy);
-#endif
-
-	/* unsigned int i; */
 
 	ieee80211_free_hw(dev);
 }
@@ -698,10 +487,6 @@ void bes2600_unregister_common(struct ieee80211_hw *dev)
 
 	bes2600_debug_release_common(hw_priv);
 
-#ifdef CONFIG_BES2600_LEDS
-	bes2600_unregister_leds(hw_priv);
-#endif /* CONFIG_BES2600_LEDS */
-
 	wsm_buf_deinit(&hw_priv->wsm_cmd_buf);
 	destroy_workqueue(hw_priv->workqueue);
 	hw_priv->workqueue = NULL;
@@ -710,9 +495,6 @@ void bes2600_unregister_common(struct ieee80211_hw *dev)
 		hw_priv->skb_cache = NULL;
 	}
 	if (hw_priv->sdd) {
-#ifndef CONFIG_BES2600_STATIC_SDD
-		release_firmware(hw_priv->sdd);
-#endif
 		hw_priv->sdd = NULL;
 	}
 	for (i = 0; i < 4; ++i)
@@ -727,86 +509,12 @@ void bes2600_unregister_common(struct ieee80211_hw *dev)
 }
 EXPORT_SYMBOL_GPL(bes2600_unregister_common);
 
-#if 0
-static void cw12xx_set_ifce_comb(struct bes2600_common *hw_priv,
-				 struct ieee80211_hw *hw)
-{
-#ifdef P2P_MULTIVIF
-	hw_priv->if_limits1[0].max = 2;
-#else
-	hw_priv->if_limits1[0].max = 1;
-#endif
-
-	hw_priv->if_limits1[0].types = BIT(NL80211_IFTYPE_STATION);
-	hw_priv->if_limits1[1].max = 1;
-	hw_priv->if_limits1[1].types = BIT(NL80211_IFTYPE_AP);
-
-#ifdef P2P_MULTIVIF
-	hw_priv->if_limits2[0].max = 3;
-#else
-	hw_priv->if_limits2[0].max = 2;
-#endif
-	hw_priv->if_limits2[0].types = BIT(NL80211_IFTYPE_STATION);
-
-#ifdef P2P_MULTIVIF
-       hw_priv->if_limits3[0].max = 2;
-#else
-	hw_priv->if_limits3[0].max = 1;
-#endif
-
-	hw_priv->if_limits3[0].types = BIT(NL80211_IFTYPE_STATION);
-	hw_priv->if_limits3[1].max = 1;
-	hw_priv->if_limits3[1].types = BIT(NL80211_IFTYPE_P2P_CLIENT) |
-				      BIT(NL80211_IFTYPE_P2P_GO);
-
-	/* TODO:COMBO: mac80211 doesn't yet support more than 1
-	 * different channel */
-	hw_priv->if_combs[0].num_different_channels = 1;
-#ifdef P2P_MULTIVIF
-        hw_priv->if_combs[0].max_interfaces = 3;
-#else
-	hw_priv->if_combs[0].max_interfaces = 2;
-#endif
-	hw_priv->if_combs[0].limits = hw_priv->if_limits1;
-	hw_priv->if_combs[0].n_limits = 2;
-
-	hw_priv->if_combs[1].num_different_channels = 1;
-
-#ifdef P2P_MULTIVIF
-        hw_priv->if_combs[1].max_interfaces = 3;
-#else
-	hw_priv->if_combs[1].max_interfaces = 2;
-#endif
-	hw_priv->if_combs[1].limits = hw_priv->if_limits2;
-	hw_priv->if_combs[1].n_limits = 1;
-
-	hw_priv->if_combs[2].num_different_channels = 1;
-#ifdef P2P_MULTIVIF
-        hw_priv->if_combs[2].max_interfaces = 3;
-#else
-	hw_priv->if_combs[2].max_interfaces = 2;
-#endif
-	hw_priv->if_combs[2].limits = hw_priv->if_limits3;
-	hw_priv->if_combs[2].n_limits = 2;
-
-	hw->wiphy->iface_combinations = &hw_priv->if_combs[0];
-	hw->wiphy->n_iface_combinations = 3;
-
-}
-#endif
 static int bes2600_sbus_comm_init(struct bes2600_common *hw_priv)
 {
 	int ret = 0;
 
-#if defined(FW_DOWNLOAD_BY_USB)
-	if (hw_priv->sbus_ops->reset)
-		hw_priv->sbus_ops->reset(hw_priv->sbus_priv);
-#endif
-
-#ifndef CONFIG_BES2600_WLAN_SPI
 	if (hw_priv->sbus_ops->init)
 		hw_priv->sbus_ops->init(hw_priv->sbus_priv, hw_priv);
-#endif
 
 	/* Register Interrupt Handler */
 	hw_priv->sbus_ops->irq_subscribe(hw_priv->sbus_priv,
@@ -826,35 +534,6 @@ int bes2600_core_probe(const struct sbus_ops *sbus_ops,
 	//u16 ctrl_reg;
 	struct ieee80211_hw *dev;
 	struct bes2600_common *hw_priv;
-
-#if defined(CONFIG_BES2600_WLAN_USB)
-	int if_id;
-
-#ifdef CUSTOM_FEATURE/* To control ps mode */
-	struct wsm_operational_mode mode = {
-		.power_mode = wsm_power_mode_quiescent,
-		.disableMoreFlagUsage = true,
-	};
-	char buffer[2];
-    savedpsm = mode.power_mode;
-	if(access_file(PATH_WIFI_PSM_INFO,buffer,2,1) > 0) {
-		if(buffer[0] == 0x30) {
-			mode.power_mode = wsm_power_mode_active;
-		}
-		else
-		{
-			if(savedpsm)
-				mode.power_mode = savedpsm;
-			else /* Set default */
-				mode.power_mode = wsm_power_mode_quiescent;
-		}
-		bes2600_info(BES2600_DBG_INIT, "BES2600 : PSM changed to %d\n",mode.power_mode);
-	}
-	else {
-		bes2600_info(BES2600_DBG_INIT, "BES2600 : Using default PSM %d\n",mode.power_mode);
-	}
-#endif
-#endif
 
 	dev = bes2600_init_common(sizeof(struct bes2600_common));
 	if (!dev)
@@ -886,64 +565,9 @@ int bes2600_core_probe(const struct sbus_ops *sbus_ops,
 
 	if (bes2600_chrdev_get_fw_type() == BES2600_FW_TYPE_BT) {
 	} else if (bes2600_chrdev_get_fw_type() == BES2600_FW_TYPE_WIFI_NO_SIGNAL) {
-#ifdef CONFIG_BES2600_WLAN_BES
 		*pself = dev->priv;
-#endif
-#if defined(CONFIG_BES2600_WLAN_SDIO) || defined(CONFIG_BES2600_WLAN_SPI)
 		if (bes2600_wifi_start(hw_priv))
 			goto err3;
-#else
-		mdelay(2000);
-		if (wait_event_interruptible_timeout(hw_priv->wsm_startup_done,
-				hw_priv->wsm_caps.firmwareReady, 10*HZ) <= 0) {
-			bes2600_info(BES2600_DBG_INIT, "startup timeout!!!\n");
-			err = -ENODEV;
-			goto err3;
-		}
-#endif
-#if defined(CONFIG_BES2600_WLAN_USB)
-	} else {
-		mdelay(2000);
-
-	/*
-		hw_priv->sbus_ops->lock(hw_priv->sbus_priv);
-		WARN_ON(hw_priv->sbus_ops->set_block_size(hw_priv->sbus_priv,
-				SDIO_BLOCK_SIZE));
-		hw_priv->sbus_ops->unlock(hw_priv->sbus_priv);
-
-		cw12xx_set_ifce_comb(hw_priv, dev);
-
-		hw_priv->sbus_ops->lock(hw_priv->sbus_priv);
-		WARN_ON(hw_priv->sbus_ops->set_block_size(hw_priv->sbus_priv,
-			SDIO_BLOCK_SIZE));
-		hw_priv->sbus_ops->unlock(hw_priv->sbus_priv);
-	*/
-
-		if (wait_event_interruptible_timeout(hw_priv->wsm_startup_done,
-					hw_priv->wsm_caps.firmwareReady, 10*HZ) <= 0) {
-
-			/* TODO: Needs to find how to reset device */
-			/*       in QUEUE mode properly.           */
-			bes2600_info(BES2600_DBG_INIT, "startup timeout!!!\n");
-			err = -ENODEV;
-			goto err3;
-		}
-	/*
-		WARN_ON(bes2600_reg_write_16(hw_priv, ST90TDS_CONTROL_REG_ID,
-						ST90TDS_CONT_WUP_BIT));
-
-		if (bes2600_reg_read_16(hw_priv,ST90TDS_CONTROL_REG_ID, &ctrl_reg))
-			WARN_ON(bes2600_reg_read_16(hw_priv,ST90TDS_CONTROL_REG_ID,
-							&ctrl_reg));
-
-		WARN_ON(!(ctrl_reg & ST90TDS_CONT_RDY_BIT));
-	*/
-		for (if_id = 0; if_id < 2; if_id++) {
-			/* Set low-power mode. */
-			/* Enable multi-TX confirmation */
-			WARN_ON(wsm_use_multi_tx_conf(hw_priv, true, if_id));
-		}
-#endif
 	}
 
 	err = bes2600_register_common(dev);
@@ -973,49 +597,10 @@ void bes2600_core_release(struct bes2600_common *self)
 	return;
 }
 
-#if defined(CUSTOM_FEATURE) ||(GET_MAC_ADDR_METHOD == 2) || (GET_MAC_ADDR_METHOD == 3) /* To use macaddr and ps mode of customers */
-int access_file(char *path, char *buffer, int size, int isRead)
-{
-	int ret=0;
-	struct file *fp;
-	mm_segment_t old_fs = get_fs();
-
-	if(isRead)
-		fp = filp_open(path,O_RDONLY,S_IRUSR);
-	else
-		fp = filp_open(path,O_CREAT|O_WRONLY,S_IRUSR);
-
-	if (IS_ERR(fp)) {
-		bes2600_err(BES2600_DBG_INIT, "BES2600 : can't open %s\n",path);
-		return -1;
-	}
-
-	if(isRead)
-	{
-			fp->f_pos = 0;
-			set_fs(KERNEL_DS);
-			ret = vfs_read(fp,buffer,size,&fp->f_pos);
-			set_fs(old_fs);
-	}
-	else
-	{
-			fp->f_pos = 0;
-			set_fs(KERNEL_DS);
-			ret = vfs_write(fp,buffer,size,&fp->f_pos);
-			set_fs(old_fs);
-	}
-	filp_close(fp,NULL);
-
-	bes2600_info(BES2600_DBG_INIT, "BES2600 : access_file return code(%d)\n",ret);
-	return ret;
-}
-#endif
-
-#ifdef CONFIG_BES2600_WLAN_BES
 int bes2600_wifi_start(struct bes2600_common *hw_priv)
 {
 	int ret, if_id;
-#ifndef CONFIG_BES2600_WLAN_USB
+
 	if(hw_priv->sbus_ops->gpio_wake) {
 		hw_priv->sbus_ops->gpio_wake(hw_priv->sbus_priv, GPIO_WAKE_FLAG_WIFI_ON);
 	}
@@ -1023,7 +608,7 @@ int bes2600_wifi_start(struct bes2600_common *hw_priv)
 	if (hw_priv->sbus_ops->sbus_active &&
 		WARN_ON((ret = hw_priv->sbus_ops->sbus_active(hw_priv->sbus_priv, SUBSYSTEM_WIFI))))
 		goto err;
-#endif
+
 	if (wait_event_interruptible_timeout(hw_priv->wsm_startup_done,
 			hw_priv->wsm_caps.firmwareReady, 10*HZ) <= 0) {
 
@@ -1084,11 +669,7 @@ int bes2600_wifi_stop(struct bes2600_common *hw_priv)
 	hw_priv->wsm_tx_pending[1] = 0;
 	del_timer_sync(&hw_priv->mcu_mon_timer);
 	del_timer_sync(&hw_priv->lmac_mon_timer);
-#ifdef CONFIG_BES2600_STATIC_SDD
 	hw_priv->sdd = NULL;
-#else
-	#error "TO BE CONTINUED: release SDD file"
-#endif
 	return ret;
 
 err:
@@ -1098,4 +679,3 @@ err:
 
 	return ret;
 }
-#endif

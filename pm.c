@@ -61,9 +61,7 @@ static struct wsm_udp_port_filter_hdr bes2600_udp_port_filter_off = {
 	.nrFilters = 0,
 };
 
-#ifndef ETH_P_WAPI
 #define ETH_P_WAPI     0x88B4
-#endif
 
 static struct bes2600_ether_type_filter bes2600_ether_type_filter_on = {
 	.hdr.nrFilters = 3,
@@ -151,23 +149,6 @@ int bes2600_wow_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wowlan)
 	/* reset wakeup reason to default */
 	bes2600_chrdev_wifi_update_wakeup_reason(0);
 
-#ifdef ROAM_OFFLOAD
-	bes2600_for_each_vif(hw_priv, priv, i) {
-#ifdef P2P_MULTIVIF
-		if ((i == (CW12XX_MAX_VIFS - 1)) || !priv)
-#else
-		if (!priv)
-#endif
-			continue;
-		if((priv->vif->type == NL80211_IFTYPE_STATION)
-		&& (priv->join_status == BES2600_JOIN_STATUS_STA)) {
-			down(&hw_priv->scan.lock);
-			hw_priv->scan.if_id = priv->if_id;
-			bes2600_sched_scan_work(&hw_priv->scan.swork);
-		}
-	}
-#endif /*ROAM_OFFLOAD*/
-
 	/* Do not suspend when datapath is not idle */
 	if (hw_priv->tx_queue_stats.num_queued[0]
 			+ hw_priv->tx_queue_stats.num_queued[1])
@@ -210,11 +191,7 @@ int bes2600_wow_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wowlan)
 
 	/* set filters and offload based on interface */
 	bes2600_for_each_vif(hw_priv, priv, i) {
-#ifdef P2P_MULTIVIF
 		if ((i == (CW12XX_MAX_VIFS - 1)) || !priv)
-#else
-		if (!priv)
-#endif
 			continue;
 
 		ret = __bes2600_wow_suspend(priv,
@@ -286,13 +263,6 @@ static int __bes2600_wow_suspend(struct bes2600_vif *priv,
 	struct bes2600_suspend_state *state;
 	int ret;
 
-#ifdef MCAST_FWDING
-        struct wsm_forwarding_offload fwdoffload = {
-                .fwenable = 0x1,
-                .flags = 0x1,
-        };
-#endif
-
 	/* Do not suspend when join work is scheduled */
 	if (work_pending(&priv->join_work))
 		goto revert1;
@@ -308,12 +278,6 @@ static int __bes2600_wow_suspend(struct bes2600_vif *priv,
 		priv->multicast_filter.enable = __cpu_to_le32(2);
 		wsm_set_multicast_filter(hw_priv, &priv->multicast_filter, priv->if_id);
        }
-
-#ifdef MCAST_FWDING
-	if (priv->join_status == BES2600_JOIN_STATUS_AP)
-		WARN_ON(wsm_set_forwarding_offlad(hw_priv,
-				&fwdoffload,priv->if_id));
-#endif
 
 	/* Allocate state */
 	state = kzalloc(sizeof(struct bes2600_suspend_state), GFP_KERNEL);
@@ -364,12 +328,6 @@ revert2:
 		wsm_set_multicast_filter(hw_priv, &priv->multicast_filter, priv->if_id);
        }
 
-
-#ifdef MCAST_FWDING
-	fwdoffload.flags = 0x0;
-	if (priv->join_status == BES2600_JOIN_STATUS_AP)
-		WARN_ON(wsm_set_forwarding_offlad(hw_priv, &fwdoffload,priv->if_id));
-#endif
 revert1:
 	up(&hw_priv->conf_lock);
 	return -EBUSY;
@@ -394,11 +352,7 @@ int bes2600_wow_resume(struct ieee80211_hw *hw)
 
 	/* set filters and offload based on interface */
 	bes2600_for_each_vif(hw_priv, priv, i) {
-#ifdef P2P_MULTIVIF
 		if ((i == (CW12XX_MAX_VIFS - 1)) || !priv)
-#else
-		if (!priv)
-#endif
 			continue;
 		ret = __bes2600_wow_resume(priv);
 		if (ret)
@@ -421,20 +375,8 @@ static int __bes2600_wow_resume(struct bes2600_vif *priv)
 	struct bes2600_pm_state_vif *pm_state_vif = &priv->pm_state_vif;
 	struct bes2600_suspend_state *state;
 
-#ifdef MCAST_FWDING
-        struct wsm_forwarding_offload fwdoffload = {
-                .fwenable = 0x1,
-                .flags = 0x0,
-        };
-#endif
 	state = pm_state_vif->suspend_state;
 	pm_state_vif->suspend_state = NULL;
-
-#ifdef ROAM_OFFLOAD
-	if((priv->vif->type == NL80211_IFTYPE_STATION)
-	&& (priv->join_status == BES2600_JOIN_STATUS_STA))
-		bes2600_hw_sched_scan_stop(hw_priv);
-#endif /*ROAM_OFFLOAD*/
 
 	if (priv->join_status == BES2600_JOIN_STATUS_AP)
 		WARN_ON(wsm_set_keepalive_filter(priv, false));
@@ -444,11 +386,6 @@ static int __bes2600_wow_resume(struct bes2600_vif *priv)
 		priv->multicast_filter.enable = __cpu_to_le32(1);
 		wsm_set_multicast_filter(hw_priv, &priv->multicast_filter, priv->if_id);
        }
-
-#ifdef MCAST_FWDING
-	if (priv->join_status == BES2600_JOIN_STATUS_AP)
-		WARN_ON(wsm_set_forwarding_offlad(hw_priv, &fwdoffload,priv->if_id));
-#endif
 
 	/* Resume delayed work */
 	bes2600_resume_work(hw_priv, &priv->bss_loss_work,

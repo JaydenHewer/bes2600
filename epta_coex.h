@@ -43,12 +43,8 @@ typedef enum {
 	EPTA_FREEZE_ALL
 } EPTA_FREEZE_TYPE_T;
 
-#ifndef COEX_TDD_RSSI_THR
 #define COEX_TDD_RSSI_THR                 (-15)
-#endif
-#ifndef COEX_FDD_RSSI_THR
 #define COEX_FDD_RSSI_THR                 (-10)
-#endif
 
 #define EPTA_PS_WLAN_DURATION             (20000)
 #define EPTA_PS_BT_DURATION               (80000)

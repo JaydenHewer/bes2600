@@ -132,11 +132,6 @@ struct bes2600_vif;
 
 /* The maximum number of SSIDs that the device can scan for. */
 #define WSM_SCAN_MAX_NUM_OF_SSIDS	(2)
-#ifdef CONFIG_BES2600_TESTMODE
-/* Transmit flags */
-/* Start Expiry time from the receipt of tx request */
-#define WSM_TX_FLAG_EXPIRY_TIME		(BIT(0))
-#endif /*CONFIG_BES2600_TESTMODE*/
 
 /* Power management modes */
 /* 802.11 Active mode */
@@ -559,26 +554,12 @@ struct bes2600_vif;
 /* IP Addr Filter */
 #define WSM_MIB_ID_IPV4_ADDR_FILTERING           0x1031
 
-#ifdef MCAST_FWDING
-/* 4.51 Set Forwarding Offload */
-#define WSM_MIB_ID_FORWARDING_OFFLOAD		0x1033
-#endif
-
 #define WSM_MIB_ID_EXT_BASE                         0x1040
 #define WSM_MIB_ID_EXT_RF_ENABLE                    (WSM_MIB_ID_EXT_BASE + 0)  /* Mib to set RF on/off */
 #define WSM_MIB_ID_EXT_TCP_KEEP_ALIVE_FRAME         (WSM_MIB_ID_EXT_BASE + 1)  /* Mib to set tcp keep alive frame */
 #define WSM_MIB_ID_EXT_TCP_KEEP_ALIVE_PERIOD        (WSM_MIB_ID_EXT_BASE + 2)  /* Mib to set tcp keep alive period */
 #define WSM_MIB_ID_EXT_TX_SHORT_GI_ENABLED          (WSM_MIB_ID_EXT_BASE + 3)  /* Mib to set tx short enabled */
 #define WSM_MIB_ID_EXT_TXRX_OPT_PARAM               (WSM_MIB_ID_EXT_BASE + 4)  /* Mib to set tx/rx opt param to enhance wifi throuhput */
-
-
-#ifdef IPV6_FILTERING
-/* IpV6 Addr Filter */
-/* 4.52 Neighbor solicitation IPv6 address table */
-#define WSM_MIB_IP_IPV6_ADDR_FILTER		0x1032
-#define WSM_MIB_ID_NS_IP_ADDRESSES_TABLE	0x1034
-#define WSM_MAX_NDP_IP_ADDRTABLE_ENTRIES	1
-#endif /*IPV6_FILTERING*/
 
 /* Frame template types */
 #define WSM_FRAME_TYPE_PROBE_REQUEST	(0)
@@ -588,10 +569,6 @@ struct bes2600_vif;
 #define WSM_FRAME_TYPE_PS_POLL		(4)
 #define WSM_FRAME_TYPE_PROBE_RESPONSE	(5)
 #define WSM_FRAME_TYPE_ARP_REPLY        (6)
-
-#ifdef IPV6_FILTERING
-#define WSM_FRAME_TYPE_NA               (7)
-#endif /*IPV6_FILTERING*/
 
 #define WSM_FRAME_GREENFIELD		(0x80)	/* See 4.11 */
 
@@ -697,11 +674,7 @@ struct wsm_mcu_hdr {
 
 #define MAX_BEACON_SKIP_TIME_MS 1000
 
-#ifdef FPGA_SETUP
-#define WSM_CMD_LAST_CHANCE_TIMEOUT (HZ * 9 / 2)
-#else
 #define WSM_CMD_LAST_CHANCE_TIMEOUT (HZ * 20 / 2)
-#endif
 #define WSM_CMD_EXTENDED_TIMEOUT (HZ * 20 / 2)
 
 #define WSM_RI_GET_PEER_ID_FROM_FLAGS(_f)         (((_f)&(0xF<<25)>>25))
@@ -789,9 +762,6 @@ struct wsm_scan_complete {
 
 	/* Number of channels that the scan operation completed. */
 	u8 numChannels;
-#ifdef ROAM_OFFLOAD
-	u16 reserved;
-#endif /*ROAM_OFFLOAD*/
 };
 
 typedef void (*wsm_scan_complete_cb) (struct bes2600_common *hw_priv,
@@ -1323,17 +1293,6 @@ struct wsm_start {
 int wsm_start(struct bes2600_common *hw_priv, const struct wsm_start *arg,
 		int if_id);
 
-#if 0
-struct wsm_beacon_transmit {
-	/* 1: enable; 0: disable */
-	/* [in] */ u8 enableBeaconing;
-};
-
-int wsm_beacon_transmit(struct bes2600_common *hw_priv,
-			const struct wsm_beacon_transmit *arg,
-			int if_id);
-#endif
-
 int wsm_start_find(struct bes2600_common *hw_priv, int if_id);
 
 int wsm_stop_find(struct bes2600_common *hw_priv, int if_id);
@@ -1392,15 +1351,7 @@ struct wsm_cbc {
 	wsm_find_complete_cb find_complete;
 	wsm_suspend_resume_cb suspend_resume;
 };
-#ifdef MCAST_FWDING
 
-/* 3.65	Give Buffer Request */
-int wsm_init_release_buffer_request(struct bes2600_common *priv, u8 index);
-
-/* 3.67	Request Buffer Request */
-int wsm_request_buffer_request(struct bes2600_vif *priv,
-                                u8 *arg);
-#endif
 /* ******************************************************************** */
 /* MIB shortcats							*/
 struct wsm_mib {
@@ -1918,29 +1869,6 @@ struct wsm_arp_ipv4_filter {
 	__be32 ipv4Address[WSM_MAX_ARP_IP_ADDRTABLE_ENTRIES];
 } __packed;
 
-#ifdef IPV6_FILTERING
-/* NDP IPv6 filtering */
-struct wsm_ndp_ipv6_filter {
-	__le32 enable;
-	struct in6_addr ipv6Address[WSM_MAX_NDP_IP_ADDRTABLE_ENTRIES];
-} __packed;
-/* IPV6 Addr Filter Info */
-struct wsm_ip6_addr_info {
-	u8 filter_mode;
-	u8 address_mode;
-	u8 Reserved[2];
-	u8 ipv6[16];
-};
-
-/* IPV6 Addr Filter */
-struct wsm_ipv6_filter {
-	u8 numfilter;
-	u8 action_mode;
-	u8 Reserved[2];
-	struct wsm_ip6_addr_info ipv6filter[0];
-} __packed;
-#endif /*IPV6_FILTERING*/
-
 struct wsm_ip4_addr_info {
     u8 filter_mode;
     u8 address_mode;
@@ -1963,16 +1891,6 @@ static inline int wsm_set_arp_ipv4_filter(struct bes2600_common *hw_priv,
 	return wsm_write_mib(hw_priv, WSM_MIB_ID_ARP_IP_ADDRESSES_TABLE,
 			    fp, sizeof(*fp), if_id);
 }
-
-#ifdef IPV6_FILTERING
-static inline int wsm_set_ndp_ipv6_filter(struct bes2600_common *priv,
-					  struct wsm_ndp_ipv6_filter *fp,
-					  int if_id)
-{
-	return wsm_write_mib(priv, WSM_MIB_ID_NS_IP_ADDRESSES_TABLE,
-			    fp, sizeof(*fp), if_id);
-}
-#endif /*IPV6_FILTERING*/
 
 /* P2P Power Save Mode Info - 4.31 */
 struct wsm_p2p_ps_modeinfo {
@@ -2044,22 +1962,7 @@ wsm_set_override_internal_txrate(struct bes2600_common *hw_priv,
 	return wsm_write_mib(hw_priv, WSM_MIB_ID_OVERRIDE_INTERNAL_TX_RATE,
 				arg, sizeof(*arg), if_id);
 }
-#ifdef MCAST_FWDING
-/* 4.51 SetForwardingOffload */
-struct wsm_forwarding_offload {
-	u8 fwenable;
-	u8 flags;
-	u8 reserved[2];
-} __packed;
 
-static inline int wsm_set_forwarding_offlad(struct bes2600_common *hw_priv,
-				     struct wsm_forwarding_offload *arg,int if_id)
-{
-	return wsm_write_mib(hw_priv, WSM_MIB_ID_FORWARDING_OFFLOAD,
-				arg, sizeof(*arg),if_id);
-}
-
-#endif
 /* ******************************************************************** */
 /* WSM TX port control							*/
 
@@ -2130,25 +2033,6 @@ static inline u8 wsm_queue_id_to_wsm(u8 queueId)
 	return queue_mapping[queueId];
 }
 
-#ifdef CONFIG_BES2600_TESTMODE
-/**
- * include signaling and nosignaling mode
- */
-struct vendor_rf_cmd_t {
-	u32 cmd_type;
-	u32 cmd_argc;
-	u32 cmd_len;
-	u8 cmd[0];
-};
-
-int wsm_vendor_rf_cmd(struct bes2600_common *hw_priv, int if_id,
-                      const struct vendor_rf_cmd_t *vendor_rf_cmd);
-int wsm_vendor_rf_cmd_confirm(struct bes2600_common *hw_priv,
-                              void *arg, struct wsm_buf *buf);
-int wsm_vendor_rf_test_indication(struct bes2600_common *hw_priv, struct wsm_buf *buf);
-
-#endif /* CONFIG_BES2600_TESTMODE */
-
 /**
  *  bes2600 driver signaling and nosignaling cmd
  */
@@ -2203,9 +2087,5 @@ int wsm_epta_wifi_chan_cmd(struct bes2600_common *hw_priv, uint32_t channel, uin
 int wsm_cpu_usage_cmd(struct bes2600_common *hw_priv);
 
 int wsm_wifi_status_cmd(struct bes2600_common *hw_priv, uint32_t status);
-
-#ifdef PLAT_ALLWINNER_R329
-int wsm_save_factory_txt_to_flash(struct bes2600_common *hw_priv, const u8 *data, int if_id);
-#endif
 
 #endif /* BES2600_HWIO_H_INCLUDED */

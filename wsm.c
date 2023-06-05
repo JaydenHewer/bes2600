@@ -23,12 +23,6 @@
 #include "bh.h"
 #include "debug.h"
 #include "itp.h"
-#ifdef ROAM_OFFLOAD
-#include "sta.h"
-#endif /*ROAM_OFFLOAD*/
-#ifdef CONFIG_BES2600_TESTMODE
-#include "bes_nl80211_testmode_msg.h"
-#endif
 #include "bes2600_driver_mode.h"
 #include "bes_chardev.h"
 #include "bes2600_factory.h"
@@ -204,165 +198,7 @@ underflow:
 
 /* ******************************************************************** */
 
-//rf nosignaling tset
-#ifdef CONFIG_BES2600_TESTMODE
-
-int wsm_vendor_rf_cmd_confirm(struct bes2600_common *hw_priv, void *arg, struct wsm_buf *buf)
-{
-	return 0;
-}
-
-int wsm_vendor_rf_test_indication(struct bes2600_common *hw_priv, struct wsm_buf *buf)
-{
-	int i;
-	int16_t ret = 0;
-	u16 wsm_len;
-	u32 cmd_type;
-	struct wifi_power_cali_save_t power_cali_save;
-	struct wifi_freq_cali_t wifi_freq_cali;
-	struct wifi_get_power_cali_t power_cali_get;
-	struct wifi_power_cali_flag_t power_cali_flag;
-	struct wsm_mcu_hdr *msg_hdr = (struct wsm_mcu_hdr *)(buf->begin);
-
-	wsm_len = __le16_to_cpu(msg_hdr->hdr.len);
-	cmd_type = __le32_to_cpu(msg_hdr->cmd_type);
-	buf->data += sizeof(struct wsm_mcu_hdr) - sizeof(struct wsm_hdr);
-
-	switch (cmd_type) {
-	case VENDOR_RF_SAVE_FREQOFFSET_CMD:
-	case VENDOR_RF_GET_SAVE_FREQOFFSET_CMD:
-		wifi_freq_cali.save_type = WSM_GET16(buf);
-		wifi_freq_cali.freq_cali = WSM_GET16(buf);
-		wifi_freq_cali.status = -WSM_GET16(buf);
-		wifi_freq_cali.cali_flag = WSM_GET16(buf);
-		if (wifi_freq_cali.save_type == RF_CALIB_DATA_IN_LINUX) {
-			if (cmd_type == VENDOR_RF_SAVE_FREQOFFSET_CMD) {
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-				ret = bes2600_wifi_cali_freq_write(&wifi_freq_cali);
-#else
-				ret = -FACTORY_SAVE_FREQ_ERR;
-#endif
-			}
-
-			if (cmd_type == VENDOR_RF_GET_SAVE_FREQOFFSET_CMD) {
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-				ret = vendor_get_freq_cali(&wifi_freq_cali);
-#else
-				ret = -FACTORY_SAVE_FILE_NOT_EXIST;
-#endif
-			}
-			wifi_freq_cali.status = ret;
-		}
-		bes2600_rf_cmd_msg_assembly(cmd_type, &wifi_freq_cali,
-			sizeof(struct wifi_freq_cali_t));
-		break;
-	case VENDOR_RF_SAVE_POWERLEVEL_CMD:
-		power_cali_save.save_type = WSM_GET16(buf);
-		power_cali_save.mode = WSM_GET16(buf);
-		power_cali_save.bandwidth = WSM_GET16(buf);
-		power_cali_save.band = WSM_GET16(buf);
-		power_cali_save.ch = WSM_GET16(buf);
-		power_cali_save.power_cali = WSM_GET16(buf);
-		power_cali_save.status = -WSM_GET16(buf);
-		if (power_cali_save.save_type == RF_CALIB_DATA_IN_LINUX) {
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-			ret = bes2600_wifi_power_cali_table_write(&power_cali_save);
-#else
-			ret = -FACTORY_SAVE_POWER_ERR;
-#endif
-			power_cali_save.status = ret;
-		}
-		bes2600_rf_cmd_msg_assembly(cmd_type, &power_cali_save,
-			sizeof(struct wifi_power_cali_save_t));
-		break;
-	case VENDOR_RF_GET_SAVE_POWERLEVEL_CMD:
-		power_cali_get.save_type = WSM_GET16(buf);
-		if (power_cali_get.save_type == RF_CALIB_DATA_IN_LINUX) {
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-			ret = vendor_get_power_cali(&power_cali_get);
-#else
-			ret = -FACTORY_SAVE_FILE_NOT_EXIST;
-#endif
-			power_cali_get.status = ret;
-		} else {
-			/* 2.4G have 3 cali ch */
-			for (i = 0; i < 3; i++)
-				power_cali_get.tx_power_ch[i] = WSM_GET16(buf);
-			/* 5G have 13 cali ch */
-			for (i = 0; i < 13; i++)
-				power_cali_get.tx_power_ch_5G[i] = WSM_GET16(buf);
-			power_cali_get.status = -WSM_GET16(buf);
-		}
-		bes2600_rf_cmd_msg_assembly(cmd_type, &power_cali_get,
-			sizeof(struct wifi_get_power_cali_t));
-
-		break;
-	case VENDOR_RF_POWER_CALIB_FINISH:
-		power_cali_flag.save_type = WSM_GET16(buf);
-		power_cali_flag.band = WSM_GET16(buf);
-		power_cali_flag.status = -WSM_GET16(buf);
-		if (power_cali_flag.save_type == RF_CALIB_DATA_IN_LINUX) {
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-			ret = vendor_set_power_cali_flag(&power_cali_flag);
-#else
-			ret = -FACTORY_SET_POWER_CALI_FLAG_ERR;
-#endif
-			power_cali_flag.status = ret;
-		}
-		bes2600_rf_cmd_msg_assembly(cmd_type, &power_cali_flag,
-			sizeof(struct wifi_power_cali_flag_t));
-		break;
-	case VENDOR_RF_SIGNALING_CMD:
-	case VENDOR_RF_NOSIGNALING_CMD:
-		bes2600_rf_cmd_msg_assembly(cmd_type, buf->data, wsm_len - sizeof(struct wsm_mcu_hdr));
-		break;
-	default:
-		break;
-	}
-
-	up(&hw_priv->vendor_rf_cmd_replay_sema);
-
-	bes2600_pwr_clear_busy_event(hw_priv, BES_PWR_LOCK_ON_TEST_CMD);
-
-	return 0;
-
-underflow:
-	return -EINVAL;
-}
-
-int wsm_vendor_rf_cmd(struct bes2600_common *hw_priv, int if_id,
-					  const struct vendor_rf_cmd_t *vendor_rf_cmd)
-{
-	int ret;
-	struct wsm_buf *buf = &hw_priv->wsm_cmd_buf;
-
-	wsm_cmd_lock(hw_priv);
-
-	/* the command need to wait complete indication */
-	bes2600_pwr_set_busy_event(hw_priv, BES_PWR_LOCK_ON_TEST_CMD);
-
-	WSM_PUT32(buf, vendor_rf_cmd->cmd_type);
-	WSM_PUT32(buf, vendor_rf_cmd->cmd_argc);
-	WSM_PUT32(buf, vendor_rf_cmd->cmd_len);
-	WSM_PUT(buf, vendor_rf_cmd->cmd, vendor_rf_cmd->cmd_len);
-
-	/**
-	 * vendor signaling and nosignaling use id 0x0C25.
-	 */
-	ret = wsm_cmd_send(hw_priv, buf, NULL, 0x0C25, WSM_CMD_TIMEOUT, if_id);
-
-	wsm_cmd_unlock(hw_priv);
-	return ret;
-
-nomem:
-	wsm_cmd_unlock(hw_priv);
-	return -ENOMEM;
-}
-#endif /* CONFIG_BES2600_TESTMODE */
-
-/* ******************************************************************** */
- // wifi cpu sleep control
- #ifdef BES_UNIFIED_PM
+// wifi cpu sleep control
 struct wsm_sleep_ctrl {
 	u16 msgid;
 	u16 msglen;
@@ -389,7 +225,6 @@ nomem:
 	wsm_cmd_unlock(hw_priv);
 	return -ENOMEM;
 }
-#endif
 
 /* ******************************************************************** */
 
@@ -975,32 +810,6 @@ nomem:
 	return -ENOMEM;
 }
 
-#if 0
-/* This API is no longer present in WSC */
-/* ******************************************************************** */
-
-int wsm_beacon_transmit(struct bes2600_common *hw_priv,
-			const struct wsm_beacon_transmit *arg,
-			int if_id)
-{
-	int ret;
-	struct wsm_buf *buf = &hw_priv->wsm_cmd_buf;
-
-	wsm_cmd_lock(hw_priv);
-
-	WSM_PUT32(buf, arg->enableBeaconing ? 1 : 0);
-
-	ret = wsm_cmd_send(hw_priv, buf, NULL, 0x0018, WSM_CMD_TIMEOUT, if_id);
-
-	wsm_cmd_unlock(hw_priv);
-	return ret;
-
-nomem:
-	wsm_cmd_unlock(hw_priv);
-	return -ENOMEM;
-}
-#endif
-
 /* ******************************************************************** */
 
 int wsm_start_find(struct bes2600_common *hw_priv, int if_id)
@@ -1085,7 +894,6 @@ nomem:
 
 int wsm_epta_cmd(struct bes2600_common *hw_priv, struct wsm_epta_msg *arg)
 {
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
 	int ret;
 	struct wsm_buf *buf = &hw_priv->wsm_cmd_buf;
 	static bool epta_lock_tx = false;
@@ -1142,12 +950,8 @@ int wsm_epta_cmd(struct bes2600_common *hw_priv, struct wsm_epta_msg *arg)
 nomem:
 	wsm_cmd_unlock(hw_priv);
 	return -ENOMEM;
-#else
-	return 0;
-#endif
 }
 
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
 int wsm_epta_wifi_chan_cmd(struct bes2600_common *hw_priv, uint32_t channel, uint32_t type)
 {
 	int ret;
@@ -1170,7 +974,6 @@ nomem:
 	wsm_cmd_unlock(hw_priv);
 	return -ENOMEM;
 }
-#endif
 
 int wsm_wifi_status_cmd(struct bes2600_common *hw_priv, uint32_t status)
 {
@@ -1213,186 +1016,7 @@ nomem:
 	return -ENOMEM;
 }
 
-#ifdef PLAT_ALLWINNER_R329
-int wsm_save_factory_txt_to_flash(struct bes2600_common *hw_priv, const u8 *data, int if_id)
-{
-	int ret, i;
-	const struct factory_t *factory_cali = (const struct factory_t *)data;
-	struct wsm_buf *buf = &hw_priv->wsm_cmd_buf;
-
-	wsm_cmd_lock(hw_priv);
-
-	/* cmd type */
-	WSM_PUT32(buf, BES2600_RF_CMD_CALI_TXT_TO_FLASH);
-
-	WSM_PUT32(buf, factory_cali->data.iQ_offset);
-	WSM_PUT16(buf, factory_cali->data.freq_cal);
-
-	for (i = 0; i < 3; i++)
-		WSM_PUT16(buf, factory_cali->data.tx_power_ch[i]);
-
-	WSM_PUT8(buf, factory_cali->data.freq_cal_flags);
-	WSM_PUT8(buf, factory_cali->data.tx_power_type);
-	WSM_PUT16(buf, factory_cali->data.temperature);
-
-	for (i = 0; i < 13; i++)
-		WSM_PUT16(buf, factory_cali->data.tx_power_ch_5G[i]);
-
-	WSM_PUT16(buf, factory_cali->data.tx_power_flags_5G);
-
-	for (i = 0; i < 4; i++)
-		WSM_PUT32(buf, factory_cali->data.bt_tx_power[i]);
-
-	WSM_PUT16(buf, factory_cali->data.temperature_5G);
-
-	ret = wsm_cmd_send(hw_priv, buf, NULL, 0x0C27, WSM_CMD_TIMEOUT, if_id);
-
-	wsm_cmd_unlock(hw_priv);
-	return ret;
-
-nomem:
-	wsm_cmd_unlock(hw_priv);
-	return -ENOMEM;
-
-}
-#endif
-
 /* ******************************************************************** */
-#ifdef MCAST_FWDING
-/* 3.66 */
-static int wsm_give_buffer_confirm(struct bes2600_common *hw_priv,
-							struct wsm_buf *buf)
-{
-	bes2600_dbg(BES2600_DBG_WSM, "[WSM] HW Buf count %d\n", hw_priv->hw_bufs_used);
-	if (!hw_priv->hw_bufs_used)
-		wake_up(&hw_priv->bh_evt_wq);
-
-	return 0;
-}
-
-/* 3.65 */
-int wsm_init_release_buffer_request(struct bes2600_common *hw_priv, u8 index)
-{
-	struct wsm_buf *buf = &hw_priv->wsm_release_buf[index];
-	u16 cmd = 0x0022; /* Buffer Request */
-	u8 flags;
-	size_t buf_len;
-
-	wsm_buf_init(buf);
-
-	flags = index ? 0: 0x1;
-
-	WSM_PUT8(buf, flags);
-	WSM_PUT8(buf, 0);
-	WSM_PUT16(buf, 0);
-
-	buf_len = buf->data - buf->begin;
-
-	/* Fill HI message header */
-	((__le16 *)buf->begin)[0] = __cpu_to_le16(buf_len);
-	((__le16 *)buf->begin)[1] = __cpu_to_le16(cmd);
-
-	return 0;
-nomem:
-	return -ENOMEM;
-}
-
-/* 3.68 */
-static int wsm_request_buffer_confirm(struct bes2600_vif *priv,
-							u8 *arg,
-							struct wsm_buf *buf)
-{
-	u8 count;
-	u32 sta_asleep_mask = 0;
-	int i;
-	u32 mask = 0;
-	u32 change_mask = 0;
-	struct bes2600_common *hw_priv = priv->hw_priv;
-
-	/* There is no status field in this message */
-	sta_asleep_mask = WSM_GET32(buf);
-	count = WSM_GET8(buf);
-	count -= 1; /* Current workaround for FW issue */
-
-	spin_lock_bh(&priv->ps_state_lock);
-	change_mask = (priv->sta_asleep_mask ^ sta_asleep_mask);
-	bes2600_dbg(BES2600_DBG_WSM, "CM %x, HM %x, FWM %x\n", change_mask,priv->sta_asleep_mask, sta_asleep_mask);
-	spin_unlock_bh(&priv->ps_state_lock);
-
-	if (change_mask) {
-		struct ieee80211_sta *sta;
-		int ret = 0;
-
-
-		for (i = 0; i < CW1250_MAX_STA_IN_AP_MODE ; ++i) {
-
-			if(BES2600_LINK_HARD != priv->link_id_db[i].status)
-				continue;
-
-			mask = BIT(i + 1);
-
-			/* If FW state and host state for this link are different then notify OMAC */
-			if(change_mask & mask) {
-
-				bes2600_dbg(BES2600_DBG_WSM, "PS State Changed %d for sta %pM\n", (sta_asleep_mask & mask) ? 1:0, priv->link_id_db[i].mac);
-
-
-				rcu_read_lock();
-				sta = ieee80211_find_sta(priv->vif, priv->link_id_db[i].mac);
-				if (!sta) {
-					bes2600_err(BES2600_DBG_WSM, "[WSM] WRBC - could not find sta %pM\n",
-							priv->link_id_db[i].mac);
-				} else {
-					ret = ieee80211_sta_ps_transition_ni(sta, (sta_asleep_mask & mask) ? true: false);
-					bes2600_dbg(BES2600_DBG_WSM, "PS State NOTIFIED %d\n", ret);
-					WARN_ON(ret);
-				}
-				rcu_read_unlock();
-			}
-		}
-		/* Replace STA mask with one reported by FW */
-		spin_lock_bh(&priv->ps_state_lock);
-		priv->sta_asleep_mask = sta_asleep_mask;
-		spin_unlock_bh(&priv->ps_state_lock);
-	}
-
-	bes2600_dbg(BES2600_DBG_WSM, "[WSM] WRBC - HW Buf count %d SleepMask %d\n",
-					hw_priv->hw_bufs_used, sta_asleep_mask);
-	hw_priv->buf_released = 0;
-	WARN_ON(count != (hw_priv->wsm_caps.numInpChBufs - 1));
-
-	return 0;
-
-underflow:
-	WARN_ON(1);
-	return -EINVAL;
-}
-
-/* 3.67 */
-int wsm_request_buffer_request(struct bes2600_vif *priv,
-				u8 *arg)
-{
-	int ret;
-	struct wsm_buf *buf = &priv->hw_priv->wsm_cmd_buf;
-
-	wsm_cmd_lock(priv->hw_priv);
-
-	WSM_PUT8(buf, (*arg));
-	WSM_PUT8(buf, 0);
-	WSM_PUT16(buf, 0);
-
-	ret = wsm_cmd_send(priv->hw_priv, buf, arg, 0x0023, WSM_CMD_JOIN_TIMEOUT,priv->if_id);
-
-	wsm_cmd_unlock(priv->hw_priv);
-	return ret;
-
-nomem:
-	wsm_cmd_unlock(priv->hw_priv);
-	return -ENOMEM;
-}
-
-#endif
-
 
 int wsm_set_keepalive_filter(struct bes2600_vif *priv, bool enable)
 {
@@ -1503,11 +1127,6 @@ static int wsm_receive_indication(struct bes2600_common *hw_priv,
 				if (interface_link_id == -1) {
 					interface_link_id = hw_priv->roc_if_id;
 				}
-#ifdef ROAM_OFFLOAD
-				if (hw_priv->auto_scanning) {
-					interface_link_id = hw_priv->scan.if_id;
-				}
-#endif/*ROAM_OFFLOAD*/
 			}
 			/* linkid (peer sta id is encoded in bit 25-28 of
 			   flags field */
@@ -1706,12 +1325,7 @@ underflow:
 static int wsm_scan_complete_indication(struct bes2600_common *hw_priv,
 					struct wsm_buf *buf)
 {
-#ifdef ROAM_OFFLOAD
-	if(hw_priv->auto_scanning == 0)
-		wsm_oper_unlock(hw_priv);
-#else
 	wsm_oper_unlock(hw_priv);
-#endif /*ROAM_OFFLOAD*/
 
 	if (hw_priv->wsm_cbc.scan_complete) {
 		struct wsm_scan_complete arg;
@@ -1848,10 +1462,8 @@ int wsm_cmd_send(struct bes2600_common *hw_priv,
 					((is_hardware_cw1250(hw_priv)|| is_hardware_cw1260(hw_priv)) ?
 						(if_id << 6) : 0));
 
-#ifdef BES2600_HOST_TIMESTAMP_DEBUG
 	if (buf->end >= buf->data + 4)
 		*(u32 *)buf->data = (u32)jiffies_to_msecs(jiffies);
-#endif
 
 	spin_lock(&hw_priv->wsm_cmd.lock);
 	BUG_ON(hw_priv->wsm_cmd.ptr);
@@ -2081,10 +1693,6 @@ void wsm_unlock_tx(struct bes2600_common *hw_priv)
 
 int wsm_handle_exception(struct bes2600_common *hw_priv, u8 *data, size_t len)
 {
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	struct bes2600_vif *priv = NULL;
-	int if_id = 0;
-#endif
 	struct wsm_buf buf;
 	u32 reason;
 	u32 reg[18];
@@ -2097,19 +1705,6 @@ int wsm_handle_exception(struct bes2600_common *hw_priv, u8 *data, size_t len)
 		"data abort",
 		"unknown error",
 	};
-
-#if defined(CONFIG_BES2600_USE_STE_EXTENSIONS)
-	/* Send the event upwards on the FW exception */
-	bes2600_pm_stay_awake(&hw_priv->pm_state, 3*HZ);
-
-	spin_lock(&hw_priv->vif_list_lock);
-	bes2600_for_each_vif(hw_priv, priv, if_id) {
-		if (!priv)
-			continue;
-		ieee80211_driver_hang_notify(priv->vif, GFP_KERNEL);
-	}
-	spin_unlock(&hw_priv->vif_list_lock);
-#endif
 
 	buf.begin = buf.data = data;
 	buf.end = &buf.begin[len];
@@ -2156,15 +1751,11 @@ EXPORT_SYMBOL(wsm_handle_exception);
 
 int wsm_bt_ts_request(struct bes2600_common *hw_priv, struct wsm_buf *buf)
 {
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
 	uint32_t type;
 
 	type = __le32_to_cpu(((struct wsm_mcu_hdr *)(buf->begin))->cmd_type);
 	bbt_change_current_status(hw_priv, type);
 	return 0;
-#else
-	return 0;
-#endif
 }
 
 int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
@@ -2176,18 +1767,6 @@ int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
 //	int i = 0;
 	int interface_link_id = (id >> 6) & 0x0F;
 	u32 ind_confirm_label = 0x0;  /* wsm to mcu cmd ind & cnfirm label */
-
-#ifdef ROAM_OFFLOAD
-#if 0
-	struct bes2600_vif *priv;
-	priv = cw12xx_hwpriv_to_vifpriv(hw_priv, interface_link_id);
-	if (unlikely(!priv)) {
-		WARN_ON(1);
-		return 0;
-	}
-	spin_unlock(&priv->vif_lock);
-#endif
-#endif/*ROAM_OFFLOAD*/
 
 	/* Strip link id. */
 	id &= ~WSM_TX_LINK_ID(WSM_TX_LINK_ID_MAX);
@@ -2206,13 +1785,6 @@ int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
 		ret = wsm_bt_ts_request(hw_priv, &wsm_buf);
 	} else if (id == 0x404) {
 		ret = wsm_tx_confirm(hw_priv, &wsm_buf, interface_link_id);
-#ifdef MCAST_FWDING
-#if 1
-	} else if (id == 0x422) {
-		ret = wsm_give_buffer_confirm(hw_priv, &wsm_buf);
-#endif
-#endif
-
 	} else if (id == 0x41E) {
 		ret = wsm_multi_tx_confirm(hw_priv, &wsm_buf,
 					   interface_link_id);
@@ -2260,30 +1832,7 @@ int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
 				ret = wsm_join_confirm(hw_priv, wsm_arg,
 							   &wsm_buf);
 			break;
-
-#ifdef MCAST_FWDING
-		case 0x0423: /* req buffer cfm*/
-			if (likely(wsm_arg)){
-				bes2600_for_each_vif(hw_priv, priv, i) {
-					if (priv && (priv->join_status == BES2600_JOIN_STATUS_AP))
-						ret = wsm_request_buffer_confirm(priv,
-								wsm_arg, &wsm_buf);
-				}
-			}
-			break;
-#endif
 		case 0x0407: /* start-scan */
-#ifdef ROAM_OFFLOAD
-			if (hw_priv->auto_scanning) {
-				if (atomic_read(&hw_priv->scan.in_progress)) {
-					hw_priv->auto_scanning = 0;
-				}
-				else {
-					wsm_oper_unlock(hw_priv);
-					up(&hw_priv->scan.lock);
-				}
-			}
-#endif /*ROAM_OFFLOAD*/
 		case 0x0408: /* stop-scan */
 		case 0x040A: /* wsm_reset */
 		case 0x040C: /* add_key */
@@ -2308,18 +1857,8 @@ int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
 					"failed for request 0x%.4X.\n",
 					id & ~0x0400);
 			break;
-#ifdef CONFIG_BES2600_TESTMODE
-		case 0x0C25:
-			ret = wsm_vendor_rf_cmd_confirm(hw_priv, wsm_arg, &wsm_buf);
-			break;
-		case 0x0C27:
-			ret = wsm_driver_rf_cmd_confirm(hw_priv, wsm_arg, &wsm_buf);
-			break;
-#endif /* CONFIG_BES2600_TESTMODE */
-#ifdef BES_UNIFIED_PM
 		case 0x0424: /* wifi sleep disable */
 			break;
-#endif
 		default:
 			BUG_ON(1);
 		}
@@ -2351,43 +1890,6 @@ int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
 			ret = wsm_set_pm_indication(hw_priv, &wsm_buf);
 			break;
 		case 0x0806:
-#ifdef ROAM_OFFLOAD
-			if(hw_priv->auto_scanning && hw_priv->frame_rcvd) {
-				struct bes2600_vif *priv;
-				hw_priv->frame_rcvd = 0;
-				priv = cw12xx_hwpriv_to_vifpriv(hw_priv, hw_priv->scan.if_id);
-				if (unlikely(!priv)) {
-					WARN_ON(1);
-					return 0;
-				}
-					spin_unlock(&priv->vif_lock);
-				if (hw_priv->beacon) {
-					struct wsm_scan_complete *scan_cmpl = \
-						(struct wsm_scan_complete *) \
-						((u8 *)wsm + sizeof(struct wsm_hdr));
-					struct ieee80211_rx_status *rhdr = \
-						IEEE80211_SKB_RXCB(hw_priv->beacon);
-					rhdr->signal = (s8)scan_cmpl->reserved;
-					if (!priv->cqm_use_rssi) {
-						rhdr->signal = rhdr->signal / 2 - 110;
-					}
-					if (!hw_priv->beacon_bkp)
-						hw_priv->beacon_bkp = \
-						skb_copy(hw_priv->beacon, GFP_ATOMIC);
-					ieee80211_rx_irqsafe(hw_priv->hw, hw_priv->beacon);
-					hw_priv->beacon = hw_priv->beacon_bkp;
-
-					hw_priv->beacon_bkp = NULL;
-				}
-				bes2600_dbg(BES2600_DBG_WSM, "[WSM] Send Testmode Event.\n");
-#ifdef CONFIG_BES2600_TESTMODE
-				bes2600_testmode_event(priv->hw->wiphy,
-					BES_MSG_NEW_SCAN_RESULTS, 0,
-					0, GFP_KERNEL);
-#endif
-
-			}
-#endif /*ROAM_OFFLOAD*/
 			ret = wsm_scan_complete_indication(hw_priv, &wsm_buf);
 			break;
 		case 0x080B:
@@ -2403,11 +1905,6 @@ int wsm_handle_rx(struct bes2600_common *hw_priv, int id,
 		}
 	} else if (WSM_TO_MCU_CMD_IND_CONDITION(id, ind_confirm_label)) {
 		switch (id) {
-#ifdef CONFIG_BES2600_TESTMODE
-		case 0x0C25:
-			ret = wsm_vendor_rf_test_indication(hw_priv, &wsm_buf);
-			break;
-#endif /* CONFIG_BES2600_TESTMODE */
 		default:
 			break;
 		}
@@ -2427,9 +1924,7 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 				   struct bes2600_queue *queue)
 {
 	struct bes2600_common *hw_priv = cw12xx_vifpriv_to_hwpriv(priv);
-#ifdef P2P_MULTIVIF
 	struct bes2600_vif *p2p_if_vif = NULL;
-#endif
 	bool handled = false;
 	const struct ieee80211_hdr *frame =
 		(struct ieee80211_hdr *) &((u8 *)wsm)[txpriv->offset];
@@ -2444,10 +1939,8 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 	} action = doTx;
 
 	hw_priv = cw12xx_vifpriv_to_hwpriv(priv);
-#ifdef P2P_MULTIVIF
 	if (priv->if_id == CW12XX_GENERIC_IF_ID)
 		p2p_if_vif = __cw12xx_hwpriv_to_vifpriv(hw_priv, 2);
-#endif
 	frame =  (struct ieee80211_hdr *) &((u8 *)wsm)[txpriv->offset];
 	fctl  = frame->frame_control;
 
@@ -2466,7 +1959,6 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 			(priv->join_status <= BES2600_JOIN_STATUS_MONITOR) ||
 			memcmp(frame->addr1, priv->join_bssid,
 				sizeof(priv->join_bssid)))) {
-#ifdef P2P_MULTIVIF
 			if (p2p_if_vif && (p2p_if_vif->join_status >
 				BES2600_JOIN_STATUS_MONITOR)
 					&& (priv->join_status
@@ -2479,9 +1971,7 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 					*/
 				action = doTx;
 				txpriv->raw_if_id = 0;
-			} else
-#endif
-			if (ieee80211_is_auth(fctl))
+			} else if (ieee80211_is_auth(fctl))
 				action = doJoin;
 			else if (ieee80211_is_probe_req(fctl))
 				action = doTx;
@@ -2540,16 +2030,6 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 
 	if (action == doTx) {
 		if (unlikely(ieee80211_is_probe_req(fctl))) {
-#ifdef CONFIG_BES2600_TESTMODE
-			if (hw_priv->enable_advance_scan &&
-				(priv->join_status == BES2600_JOIN_STATUS_STA) &&
-				(hw_priv->advanceScanElems.scanMode ==
-					BES2600_SCAN_MEASUREMENT_ACTIVE))
-				/* If Advance Scan is Requested on Active Scan
-				 * then transmit the Probe Request */
-				action = doTx;
-			else
-#endif
 			action = doProbe;
 		} else if ((fctl & __cpu_to_le32(IEEE80211_FCTL_PROTECTED)) &&
 			tx_info->control.hw_key &&
@@ -2583,13 +2063,8 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 		/* See detailed description of "join" below.
 		 * We are dropping everything except AUTH in non-joined mode. */
 		bes2600_err(BES2600_DBG_WSM, "[WSM] Drop frame (0x%.4X).\n", fctl);
-#ifdef CONFIG_BES2600_TESTMODE
-		BUG_ON(bes2600_queue_remove(hw_priv, queue,
-			__le32_to_cpu(wsm->packetID)));
-#else
 		BUG_ON(bes2600_queue_remove(queue,
 			__le32_to_cpu(wsm->packetID)));
-#endif /*CONFIG_BES2600_TESTMODE*/
 		handled = true;
 	}
 	break;
@@ -2605,16 +2080,10 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 		wsm_lock_tx_async(hw_priv);
 		hw_priv->pending_frame_id = __le32_to_cpu(wsm->packetID);
 
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,7,0)
 		if (hw_priv->channel->band != NL80211_BAND_2GHZ)
-#else
-		if (hw_priv->channel->band != IEEE80211_BAND_2GHZ)
-#endif
 			bwifi_change_current_status(hw_priv, BWIFI_STATUS_CONNECTING_5G);
 		else
 			bwifi_change_current_status(hw_priv, BWIFI_STATUS_CONNECTING);
-#endif
 		if (queue_work(hw_priv->workqueue, &priv->join_work) <= 0)
 			wsm_unlock_tx(hw_priv);
 		handled = true;
@@ -2671,13 +2140,8 @@ static bool wsm_handle_tx_data(struct bes2600_vif *priv,
 			/* Shedule unjoin work */
 			bes2600_info(BES2600_DBG_WSM, "[WSM] Issue unjoin command (TX).\n");
 			atomic_set(&priv->connect_in_process, 0);
-#if 0
-			wsm->more = 0;
-#endif /* 0 */
 
-#ifdef WIFI_BT_COEXIST_EPTA_ENABLE
 			bwifi_change_current_status(hw_priv, BWIFI_STATUS_DISCONNECTING);
-#endif
 			wsm_lock_tx_async(hw_priv);
 			if (queue_work(hw_priv->workqueue,
 					&priv->unjoin_work) <= 0)
@@ -2783,9 +2247,7 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 	int queue_num;
 	u32 tx_allowed_mask = 0;
 	struct bes2600_txpriv *txpriv = NULL;
-#ifdef P2P_MULTIVIF
 	int first = 1;
-#endif
 	/*
 	 * Count was intended as an input for wsm->more flag.
 	 * During implementation it was found that wsm->more
@@ -2793,11 +2255,7 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 	 * in case you would like to try to implement it again.
 	 */
 	int count = 0;
-#ifdef P2P_MULTIVIF
 	int if_pending = CW12XX_MAX_VIFS - 1;
-#else
-	int if_pending = 1;
-#endif
 
 	/* More is used only for broadcasts. */
 	bool more = false;
@@ -2819,9 +2277,6 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 		for (;;) {
 			int ret;
 			struct bes2600_vif *priv;
-#if 0
-			int num_pending_vif0, num_pending_vif1;
-#endif
 			if (atomic_add_return(0, &hw_priv->tx_lock))
 				break;
 			/* Keep one buffer reserved for commands. Note
@@ -2830,51 +2285,25 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 			if (hw_priv->hw_bufs_used >=
 					hw_priv->wsm_caps.numInpChBufs)
 				break;
-#ifdef P2P_MULTIVIF
 			if (first) {
 				first = 0;
 				hw_priv->if_id_selected = 0;
 			}
-#endif
 			priv = wsm_get_interface_for_tx(hw_priv);
 			/* go to next interface ID to select next packet */
-#ifdef P2P_MULTIVIF
 			hw_priv->if_id_selected++;
 			if(hw_priv->if_id_selected > 2)
 				hw_priv->if_id_selected = 0;
-#else
-				hw_priv->if_id_selected ^= 1;
-#endif
 
 			/* There might be no interface before add_interface
 			 * call */
 			if (!priv) {
 				if (if_pending) {
-#ifdef P2P_MULTIVIF
 					if_pending--;
-#else
-					if_pending = 0;
-#endif
 					continue;
 				}
 				break;
 			}
-
-#if 0
-			if (((priv->if_id == 0) &&
-			(hw_priv->hw_bufs_used_vif[0] >=
-						CW12XX_FW_VIF0_THROTTLE)) ||
-			((priv->if_id == 1) &&
-			(hw_priv->hw_bufs_used_vif[1] >=
-						CW12XX_FW_VIF1_THROTTLE))) {
-				spin_unlock(&priv->vif_lock);
-				if (if_pending) {
-					if_pending = 0;
-					continue;
-				}
-				break;
-			}
-#endif
 
 			/* This can be removed probably: bes2600_vif will not
 			 * be in hw_priv->vif_list (as returned from
@@ -2908,16 +2337,8 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 
 			if (ret) {
 				spin_unlock(&priv->vif_lock);
-#ifdef P2P_MULTIVIF
 				if (if_pending) {
-#else
-				if (if_pending == 1) {
-#endif
-#ifdef P2P_MULTIVIF
 					if_pending--;
-#else
-					if_pending = 0;
-#endif
 					continue;
 				}
 				break;
@@ -2931,19 +2352,6 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 				if_pending = 0;
 				continue;
 			}
-#ifndef P2P_MULTIVIF
-			{
-				struct ieee80211_hdr *hdr =
-				(struct ieee80211_hdr *)
-					&((u8 *)wsm)[txpriv->offset];
-
-				bes2600_dbg(BES2600_DBG_WSM, "QGET-1 %x, off_id %d,"
-						   " if_id %d\n",
-						hdr->frame_control,
-						txpriv->offchannel_if_id,
-						priv->if_id);
-			}
-#endif
 			if (wsm_handle_tx_data(priv, wsm,
 					tx_info, txpriv, queue)) {
 				spin_unlock(&priv->vif_lock);
@@ -2953,33 +2361,14 @@ int wsm_get_tx(struct bes2600_common *hw_priv, u8 **data,
 
 			wsm->hdr.id &= __cpu_to_le16(
 					~WSM_TX_IF_ID(WSM_TX_IF_ID_MAX));
-#ifdef P2P_MULTIVIF
 			if (txpriv->raw_if_id)
 				wsm->hdr.id |= cpu_to_le16(
 					WSM_TX_IF_ID(txpriv->raw_if_id));
-#else
-			if (txpriv->offchannel_if_id)
-				wsm->hdr.id |= cpu_to_le16(
-					WSM_TX_IF_ID(txpriv->offchannel_if_id));
-#endif
 			else
 				wsm->hdr.id |= cpu_to_le16(
 					WSM_TX_IF_ID(priv->if_id));
 
 			*vif_selected = priv->if_id;
-#ifdef ROC_DEBUG
-			{
-				struct ieee80211_hdr *hdr =
-				(struct ieee80211_hdr *)
-					&((u8 *)wsm)[txpriv->offset];
-
-				bes2600_dbg(BES2600_DBG_WSM, "QGET-2 %x, off_id %d,"
-						   " if_id %d\n",
-						hdr->frame_control,
-						txpriv->offchannel_if_id,
-						priv->if_id);
-			}
-#endif
 
 			priv->pspoll_mask &= ~BIT(txpriv->raw_link_id);
 
@@ -3097,15 +2486,6 @@ static struct bes2600_vif
 
 	if (is_hardware_cw1250(hw_priv) || 1 /*TODO:COMBO*/) {
 		spin_lock(&hw_priv->vif_list_lock);
-#if 0
-		bes2600_for_each_vif(hw_priv, i_priv, i) {
-			if (i_priv) {
-				priv = i_priv;
-				spin_lock(&priv->vif_lock);
-				break;
-			}
-		}
-#endif
 		i_priv = hw_priv->vif_list[i] ?
 			cw12xx_get_vif_from_ieee80211(hw_priv->vif_list[i]) : NULL;
 		if (i_priv) {

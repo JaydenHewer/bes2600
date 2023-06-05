@@ -108,34 +108,6 @@ struct bes2600_pwr_t
         atomic_t pm_set_in_process;
 };
 
-#ifdef CONFIG_BES2600_WOWLAN
-void bes2600_pwr_init(struct bes2600_common *hw_priv);
-void bes2600_pwr_exit(struct bes2600_common *hw_priv);
-void bes2600_pwr_prepare(struct bes2600_common *hw_priv);
-void bes2600_pwr_complete(struct bes2600_common *hw_priv);
-void bes2600_pwr_start(struct bes2600_common *hw_priv);
-void bes2600_pwr_stop(struct bes2600_common *hw_priv);
-bool bes2600_pwr_constant_event_is_pending(struct bes2600_common *hw_priv, u32 event);
-int bes2600_pwr_set_busy_event(struct bes2600_common *hw_priv, u32 event);
-int bes2600_pwr_set_busy_event_async(struct bes2600_common *hw_priv, u32 event);
-int bes2600_pwr_set_busy_event_with_timeout(struct bes2600_common *hw_priv, u32 event, u32 timeout);
-int bes2600_pwr_set_busy_event_with_timeout_async(struct bes2600_common *hw_priv, u32 event, u32 timeout);
-int bes2600_pwr_clear_busy_event(struct bes2600_common *hw_priv, u32 event);
-void bes2600_pwr_notify_ps_changed(struct bes2600_common *hw_priv, u8 psmode);
-bool bes2600_pwr_device_is_idle(struct bes2600_common *hw_priv);
-void bes2600_pwr_register_en_lp_cb(struct bes2600_common *hw_priv, bes_pwr_enter_lp_cb cb);
-void bes2600_pwr_unregister_en_lp_cb(struct bes2600_common *hw_priv, bes_pwr_enter_lp_cb cb);
-void bes2600_pwr_register_exit_lp_cb(struct bes2600_common *hw_priv, bes_pwr_enter_lp_cb cb);
-void bes2600_pwr_unregister_exit_lp_cb(struct bes2600_common *hw_priv, bes_pwr_enter_lp_cb cb);
-void bes2600_pwr_suspend_start(struct bes2600_common *hw_priv);
-void bes2600_pwr_suspend_end(struct bes2600_common *hw_priv);
-void bes2600_pwr_resume_start(struct bes2600_common *hw_priv);
-void bes2600_pwr_resume_end(struct bes2600_common *hw_priv);
-void bes2600_pwr_mcu_sleep_directly(struct bes2600_common *hw_priv);
-void bes2600_pwr_mark_ap_lp_bad(struct bes2600_common *hw_priv);
-void bes2600_pwr_clear_ap_lp_bad_mark(struct bes2600_common *hw_priv);
-int bes2600_pwr_busy_event_dump(struct bes2600_common *hw_priv, char *buffer, u32 buf_len);
-#else
 static inline void bes2600_pwr_init(struct bes2600_common *hw_priv) { }
 static inline void bes2600_pwr_exit(struct bes2600_common *hw_priv) { }
 static inline void bes2600_pwr_prepare(struct bes2600_common *hw_priv) { }
@@ -162,6 +134,5 @@ static inline void bes2600_pwr_mcu_sleep_directly(struct bes2600_common *hw_priv
 static inline void bes2600_pwr_mark_ap_lp_bad(struct bes2600_common *hw_priv) { }
 static inline void bes2600_pwr_clear_ap_lp_bad_mark(struct bes2600_common *hw_priv) { }
 static inline int bes2600_pwr_busy_event_dump(struct bes2600_common *hw_priv, char *buffer, u32 buf_len) { return 0; }
-#endif
 
 #endif

@@ -17,12 +17,6 @@
 #include <linux/string.h>
 #include "bes2600_factory.h"
 
-#if defined(FW_DOWNLOAD_BY_SDIO)
-//#define BES_FW_BUILTIN
-#ifdef BES_FW_BUILTIN
-#include "bes_firmware.h"
-#endif
-
 struct platform_fw_t {
 	struct delayed_work work_data;
 	struct sdio_func *func;
@@ -61,8 +55,6 @@ static int bes_slave_rx_ready(struct platform_fw_t *fw_data, u8* buf_cnt,
 	return ret;
 }
 
-//#define BES_SLAVE_TX_DOUBLE_CHECK
-//#define MISSED_INTERRUPT_WORKAROUND
 static int bes_slave_tx_ready(struct platform_fw_t *fw_data, u16 *tx_len, int timeout)
 {
 	int ret, retry = 0;
@@ -73,9 +65,6 @@ static int bes_slave_tx_ready(struct platform_fw_t *fw_data, u16 *tx_len, int ti
 
 	ret = wait_for_completion_interruptible_timeout(&fw_data->completion_data, timeout);
 	if (ret > 0) {
-#ifdef MISSED_INTERRUPT_WORKAROUND
-test_read_tx:
-#endif
 		do {
 			ret = bes2600_reg_read_16(0, tx_len);
 			if (!ret && (*tx_len))
@@ -89,11 +78,7 @@ test_read_tx:
 
 	} else if(!ret) {
 		bes2600_err(BES2600_DBG_DOWNLOAD, "%s now=%lu delta=%d\n", __func__, jiffies, timeout);
-#ifndef MISSED_INTERRUPT_WORKAROUND
 		ret = -110;
-#else
-		goto test_read_tx;
-#endif
 	} else {
 		// ret = -ERESTARTSYS, to be continued;
 	}
@@ -461,7 +446,6 @@ int bes_firmware_download(struct platform_fw_t *fw_data, const char *fw_name, bo
 	const u8 *data_p;
 	u8 *short_buf, *long_buf;
 
-#ifndef BES_FW_BUILTIN
 #ifdef CONFIG_FW_LOADER
 	const struct firmware *fw_bin;
 #else
@@ -471,15 +455,6 @@ int bes_firmware_download(struct platform_fw_t *fw_data, const char *fw_name, bo
 	} my_fw, *fw_bin;
 	struct file *my_fwp;
 #endif
-#endif
-
-#ifdef DATA_DUMP_OBSERVE
-	char *observe;
-	size_t observe_len;
-	loff_t observe_off = 0;
-	mm_segment_t old_fs;
-	struct file *observe_file = NULL;
-#endif
 
 	struct fw_msg_hdr_t header;
 	struct fw_info_t fw_info;
@@ -488,7 +463,6 @@ int bes_firmware_download(struct platform_fw_t *fw_data, const char *fw_name, bo
 	struct run_fw_t run_addr;
 
 retry:
-#ifndef BES_FW_BUILTIN
 #ifdef CONFIG_FW_LOADER
 	ret = request_firmware(&fw_bin, fw_name, NULL);
 	if (ret) {
@@ -514,11 +488,7 @@ retry:
 		ret = -ENOMEM;
 		goto close_fp;
 	}
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0))
 	ret = kernel_read(my_fwp, fw_bin->data, fw_bin->size, &my_fwp->f_pos);
-#else
-	ret = kernel_read(my_fwp, my_fwp->f_pos, fw_bin->data, fw_bin->size);
-#endif
 	if (ret != fw_bin->size) {
 		bes2600_err(BES2600_DBG_DOWNLOAD, "read firmware size error:%d,%lu.\n", ret, (long unsigned)fw_bin->size);
 		ret = -EIO;
@@ -526,13 +496,8 @@ retry:
 	}
 #endif
 	bes2600_dbg(BES2600_DBG_DOWNLOAD, "%s fw.size=%ld\n", __func__, (long)fw_bin->size);
-#endif
 
-#ifdef BES_FW_BUILTIN
-	bes_parse_fw_info((u8 *)firmware_device, FIRMWARE_SIZE	, &fw_info.addr, &crc32_t.crc32);
-#else
 	bes_parse_fw_info(fw_bin->data, fw_bin->size, &fw_info.addr, &crc32_t.crc32);
-#endif
 
 	fw_ver_ptr = bes2600_get_firmware_version_info(fw_bin->data, fw_bin->size);
 	if(fw_ver_ptr == NULL)
@@ -543,19 +508,11 @@ retry:
 	bes2600_dbg(BES2600_DBG_DOWNLOAD, "------load addr  :0x%08X\n", fw_info.addr);
 	bes2600_dbg(BES2600_DBG_DOWNLOAD, "------data crc   :0x%08X\n", crc32_t.crc32);
 
-#ifdef BES_FW_BUILTIN
-	code_length = FIRMWARE_SIZE - CODE_DATA_USELESS_SIZE;
-#else
 	code_length = fw_bin->size - CODE_DATA_USELESS_SIZE;
-#endif
 	bes2600_dbg(BES2600_DBG_DOWNLOAD, "------code size  :%d\n", code_length);
 
 	fw_info.len = code_length;
-#ifdef BES_FW_BUILTIN
-	data_p = (u8 *)firmware_device;
-#else
 	data_p = fw_bin->data;
-#endif
 
 	ret = bes_slave_rx_ready(fw_data, &buf_cnt, &tx_size, HZ);
 	if (!ret) {
@@ -595,7 +552,6 @@ retry:
 		goto err1;
 	}
 
-#if 1
 	ret = bes_slave_tx_ready(fw_data, &rx_size, HZ);
 	if (!ret) {
 		bes2600_dbg(BES2600_DBG_DOWNLOAD, "sdio slave tx ready %d bytes\n", rx_size);
@@ -603,14 +559,6 @@ retry:
 		bes2600_info(BES2600_DBG_DOWNLOAD, "wait slave process failed:%d\n", ret);
 		goto err1;
 	}
-#ifdef BES_SLAVE_TX_DOUBLE_CHECK
-	if (rx_size != 8)
-		rx_size = 8;
-#endif
-#else
-	mdelay(100);
-	rx_size = 8;
-#endif
 
 	ret = bes2600_data_read(short_buf, rx_size);
 	if (ret) {
@@ -634,27 +582,13 @@ retry:
 	}
 	download_addr.addr = fw_info.addr;
 
-#ifdef DATA_DUMP_OBSERVE
-	observe_file = filp_open("/lib/firmware/bes2002_fw_write.bin", O_CREAT | O_RDWR, 0);
-	if (IS_ERR(observe_file)) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "create data_dump file err:%ld\n", IS_ERR(observe_file));
-		observe_file = NULL;
-	}
-#endif
-
 	while (code_length) {
-
-#if 1
 		ret = bes_slave_rx_ready(fw_data, &buf_cnt, &tx_size, HZ);
 		if (ret) {
 			goto err2;
 		} else {
 			bes2600_dbg(BES2600_DBG_DOWNLOAD, "bes salve rx ready %d bytes\n", tx_size);
 		}
-#endif
-#ifdef BES_SLAVE_RX_DOUBLE_CHECK
-		tx_size = 512;
-#endif
 
 		if ((tx_size < 4) || (tx_size % 4)) {
 			bes2600_err(BES2600_DBG_DOWNLOAD, "%s:%d tx size=%d\n", __func__, __LINE__, tx_size);
@@ -667,13 +601,6 @@ retry:
 		} else {
 			length = tx_size - sizeof(struct fw_msg_hdr_t);
 		}
-
-#if 0 // for SDIO_USE_V2
-		if (length + sizeof(struct fw_msg_hdr_t) > func->cur_blksize) {
-			length = (length + sizeof(struct fw_msg_hdr_t)) / func->cur_blksize * func->cur_blksize;
-			length -= sizeof(struct fw_msg_hdr_t);
-		}
-#endif
 
 		header.type = FRAME_HEADER_DOWNLOAD_DATA;
 		header.seq = frame_num;
@@ -691,17 +618,6 @@ retry:
 		//mdelay(5000);
 		bes2600_dbg(BES2600_DBG_DOWNLOAD, "tx_download_firmware_data:%x %d\n", download_addr.addr, length);
 
-#ifdef DATA_DUMP_OBSERVE
-		if (observe_file) {
-			observe = (char *)(long_buf + sizeof(struct fw_msg_hdr_t) + sizeof(struct download_fw_t));
-			observe_len = length - sizeof(struct fw_msg_hdr_t) - sizeof(struct download_fw_t);
-			old_fs = get_fs();
-			set_fs(KERNEL_DS);
-			vfs_write(observe_file, observe, observe_len, &observe_off);
-			set_fs(old_fs);
-		}
-#endif
-
 		ret = bes2600_data_write(long_buf, length > 512 ? length : 512);
 		if (ret) {
 			bes2600_err(BES2600_DBG_DOWNLOAD, "tx download fw data err:%d\n", ret);
@@ -709,7 +625,6 @@ retry:
 		}
 		length -= (sizeof(struct fw_msg_hdr_t) + sizeof(struct download_fw_t));
 
-#if 1
 		ret = bes_slave_tx_ready(fw_data, &rx_size, HZ);
 		if (!ret) {
 			bes2600_dbg(BES2600_DBG_DOWNLOAD, "bes_slave ready tx %d bytes\n", rx_size);
@@ -717,14 +632,6 @@ retry:
 			bes2600_err(BES2600_DBG_DOWNLOAD, "wait slave process download fw data err:%d\n", ret);
 			goto err2;
 		}
-#ifdef BES_SLAVE_TX_DOUBLE_CHECK
-	if (rx_size != 8)
-		rx_size = 8;
-#endif
-#else
-		mdelay(100);
-		rx_size = 8;
-#endif
 
 		ret = bes2600_data_read(short_buf, rx_size);
 		if (ret) {
@@ -747,17 +654,12 @@ retry:
 
 	//Notify Device:The firmware download is complete
 
-#if 1
 	ret = bes_slave_rx_ready(fw_data, &buf_cnt, &tx_size, HZ);
 	if (ret) {
 		goto err2;
 	} else {
 		bes2600_dbg(BES2600_DBG_DOWNLOAD, "bes salve rx ready %d bytes\n", tx_size);
 	}
-#endif
-#ifdef BES_SLAVE_RX_DOUBLE_CHECK
-		tx_size = 512;
-#endif
 
 	header.type = FRAME_HEADER_DOWNLOAD_END;
 	header.seq = frame_num;
@@ -778,7 +680,6 @@ retry:
 		goto err2;
 	}
 
-#if 1
 	ret = bes_slave_tx_ready(fw_data, &rx_size, HZ);
 	if (!ret) {
 		bes2600_dbg(BES2600_DBG_DOWNLOAD, "bes_slave ready tx %d bytes\n", rx_size);
@@ -786,15 +687,6 @@ retry:
 		bes2600_err(BES2600_DBG_DOWNLOAD, "wait slave process download fw data err:%d\n", ret);
 		goto err2;
 	}
-#ifdef BES_SLAVE_TX_DOUBLE_CHECK
-	if (rx_size != 8)
-		rx_size = 8;
-#endif
-#else
-	mdelay(100);
-	rx_size = 8;
-	bes2600_info(BES2600_DBG_DOWNLOAD, "enter sdio irqs:%d", enter_sdio_irqs);
-#endif
 
 	ret = bes2600_data_read(short_buf, rx_size);
 	if (ret) {
@@ -814,17 +706,12 @@ retry:
 		goto err2;
 	}
 
-#if 1
 	ret = bes_slave_rx_ready(fw_data, &buf_cnt, &tx_size, HZ);
 	if (ret) {
 		goto err2;
 	} else {
 		bes2600_dbg(BES2600_DBG_DOWNLOAD, "bes salve rx ready %d bytes\n", tx_size);
 	}
-#endif
-#ifdef BES_SLAVE_RX_DOUBLE_CHECK
-	tx_size = 512;
-#endif
 
 	//Notify Device:Run firmware
 	run_addr.addr = fw_info.addr;
@@ -848,7 +735,6 @@ retry:
 		goto err2;
 	}
 
-#if 1
 	ret = bes_slave_tx_ready(fw_data, &rx_size, HZ);
 	if (!ret) {
 		bes2600_dbg(BES2600_DBG_DOWNLOAD, "bes_slave ready tx %d bytes\n", rx_size);
@@ -856,14 +742,6 @@ retry:
 		bes2600_err(BES2600_DBG_DOWNLOAD, "wait slave process run fw cmd err:%d\n", ret);
 		goto err2;
 	}
-#ifdef BES_SLAVE_TX_DOUBLE_CHECK
-	if (rx_size != 8)
-		rx_size = 8;
-#endif
-#else
-	mdelay(100);
-	rx_size = 8;
-#endif
 
 	ret = bes2600_data_read(short_buf, rx_size);
 	if (ret) {
@@ -883,14 +761,8 @@ retry:
 
 err2:
 	kfree(long_buf);
-#ifdef DATA_DUMP_OBSERVE
-	if (observe_file) {
-		filp_close(observe_file, NULL);
-	}
-#endif
 err1:
 	kfree(short_buf);
-#ifndef BES_FW_BUILTIN
 #ifdef CONFIG_FW_LOADER
 	release_firmware(fw_bin);
 #else
@@ -898,7 +770,6 @@ free_mem:
 	kfree(fw_bin->data);
 close_fp:
 	filp_close(my_fwp, NULL);
-#endif
 #endif
 	if (ret && retry_cnt < 3) {
 		retry_cnt++;
@@ -964,55 +835,6 @@ static int bes_read_dpd_data(struct platform_fw_t *fw_data)
 	return ret;
 }
 
-#ifdef BES2600_DUMP_FW_DPD_LOG
-static int bes_read_dpd_log(struct platform_fw_t *fw_data)
-{
-	u16 dpd_log_size = 0;
-	int ret = 0;
-	u8 mcu_status = 0;
-	u8 *dpd_log = NULL;
-	unsigned long wait_timeout;
-
-	/* wait for device ready */
-	wait_timeout = jiffies + 5 * HZ;
-	do {
-		msleep(10);
-		ret = bes2600_reg_read(BES_SLAVE_STATUS_REG_ID, &mcu_status, 1);
-	} while(((ret == 0) || (ret == -84)) &&
-	        !(mcu_status & BES_SLAVE_STATUS_DPD_LOG_READY) &&
-		time_before(jiffies, wait_timeout));
-
-	if(ret < 0 || time_after(jiffies, wait_timeout)) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "wait dpd log ready failed:%d\n", ret);
-		return -1;
-	}
-
-	/* wait dpd log dump data ready */
-	ret = bes_slave_tx_ready(fw_data, &dpd_log_size, HZ);
-	if (ret) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "wait dpd log failed:%d\n", ret);
-		return -1;
-	}
-
-	dpd_log = bes2600_alloc_dpd_log_buffer((dpd_log_size + 3) & (~0x3));
-	if(!dpd_log) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "dpd log buffer alloc fail");
-		return -1;
-	}
-
-	ret = bes2600_data_read(dpd_log, (dpd_log_size + 3) & (~0x3));
-	if (ret) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "read dpd log failed:%d\n", ret);
-		bes2600_free_dpd_log_buffer();
-		return -1;
-	}
-
-	bes2600_info(BES2600_DBG_DOWNLOAD, "read dpd log size: %u\n", dpd_log_size);
-
-	return ret;
-}
-#endif /* BES2600_DUMP_FW_DPD_LOG */
-
 static int bes2600_load_wifi_firmware(struct platform_fw_t *fw_data)
 {
 	int ret = 0;
@@ -1032,14 +854,6 @@ static int bes2600_load_wifi_firmware(struct platform_fw_t *fw_data)
 		ret = bes_read_dpd_data(fw_data);
 		bes2600_err_with_cond(ret, BES2600_DBG_DOWNLOAD, "read dpd data failed.\n");
 	}
-
-#ifdef BES2600_DUMP_FW_DPD_LOG
-	if (!ret) {
-		bes2600_info(BES2600_DBG_DOWNLOAD, "bes2600 read dpd log data.\n");
-		ret = bes_read_dpd_log(fw_data);
-		bes2600_err_with_cond(ret, BES2600_DBG_DOWNLOAD, "dump dpd log failed.\n");
-	}
-#endif
 
 	/* for wifi non-signal mode, download second firmware directly */
 	if (!ret && bes2600_chrdev_check_system_close()) {
@@ -1100,11 +914,9 @@ int bes2600_load_firmware_sdio(struct sbus_ops *ops, struct sbus_priv *priv)
 	u32 dpd_data_len = 0;
 	const u8 *dpd_data = NULL;
 	int fw_type = bes2600_chrdev_get_fw_type();
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
 	u8 *factory_data = NULL;
 	u8 *file_buffer = NULL;
 	u32 factory_data_len = 0;
-#endif
 
 	temp_fw_data = kzalloc(sizeof(struct platform_fw_t), GFP_KERNEL);
 	if (!temp_fw_data)
@@ -1120,17 +932,11 @@ int bes2600_load_firmware_sdio(struct sbus_ops *ops, struct sbus_priv *priv)
 	bes_firmware_download_write_reg(temp_fw_data, 0x40100000, 0x802006);
 	bes_firmware_download_write_reg(temp_fw_data, 0x4008602C, 0x3E00C000);
 
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
 	if (!(file_buffer = bes2600_factory_get_file_buffer()))
 		return -ENOMEM;
 
 	bes2600_factory_lock();
-#ifdef FACTORY_SAVE_MULTI_PATH
-	if (!(factory_data = bes2600_get_factory_cali_data(file_buffer, &factory_data_len, FACTORY_PATH)) &&
-		!(factory_data = bes2600_get_factory_cali_data(file_buffer, &factory_data_len, FACTORY_DEFAULT_PATH))) {
-#else
 	if (!(factory_data = bes2600_get_factory_cali_data(file_buffer, &factory_data_len, FACTORY_PATH))) {
-#endif
 		bes2600_warn(BES2600_DBG_DOWNLOAD, "factory cali data get failed.\n");
 	} else {
 		bes2600_factory_data_check(factory_data);
@@ -1141,7 +947,6 @@ int bes2600_load_firmware_sdio(struct sbus_ops *ops, struct sbus_priv *priv)
 
 	bes2600_factory_free_file_buffer(file_buffer);
 	bes2600_factory_unlock();
-#endif
 
 	bes2600_info(BES2600_DBG_DOWNLOAD, "%s fw_type:%d.\n", __func__, fw_type);
 	if(fw_type == BES2600_FW_TYPE_BT) {
@@ -1169,343 +974,3 @@ int bes2600_load_firmware_sdio(struct sbus_ops *ops, struct sbus_priv *priv)
 
 	return ret;
 }
-#endif
-
-#if defined(BES2600_BOOT_UART_TO_SDIO)
-static struct uart_dld_work_t {
-	struct work_struct dld_work;
-	struct completion completion_data;
-	void *priv;
-} uart_dld_data;
-
-void bes2600_load_firmware_uart_work(struct work_struct *work)
-{
-	int ret;
-#if defined(BES2600_LOAD_FW_TOOL_PATH) && defined(BES2600_LOAD_FW_TOOL_DEVICE) && defined(BES2600_LOAD_BOOT_PATCH_NAME)
-	char cmd_path[] = BES2600_LOAD_FW_TOOL_PATH;
-	char *cmd_argv[] = {cmd_path, BES2600_LOAD_FW_TOOL_DEVICE, BES2600_LOAD_BOOT_PATCH_NAME, NULL};
-	char *cmd_envp[] = {"HOME=/", "PATH=/sbin:/bin:/user/bin:/system/bin:/usr/bin", NULL};
-#else
-	#error "BES uart download should specify fimrware load tool"
-#endif
-	complete(&uart_dld_data.completion_data);
-	if ((ret = call_usermodehelper(cmd_path, cmd_argv, cmd_envp, UMH_WAIT_PROC))) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "call_usermodehelper failed:%d\n", ret);
-	} else {
-		msleep(200);
-		complete(&uart_dld_data.completion_data);
-	}
-}
-
-int bes2600_boot_uart_to_sdio(struct sbus_ops *ops)
-{
-	int ret, retry = 0;
-
-uart_dld:
-	memset(&uart_dld_data, 0, sizeof(uart_dld_data));
-	init_completion(&uart_dld_data.completion_data);
-	INIT_WORK(&uart_dld_data.dld_work, bes2600_load_firmware_uart_work);
-	schedule_work(&uart_dld_data.dld_work);
-	ret = wait_for_completion_interruptible_timeout(&uart_dld_data.completion_data, HZ);
-	if (ret <= 0) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s uart dld boot patch start failed:%d\n",
-				__func__, ret);
-		return -110;
-	}
-
-	if (ops->reset)
-		ops->reset(NULL);
-
-	ret = wait_for_completion_interruptible_timeout(&uart_dld_data.completion_data, 10 * HZ);
-	if (ret <= 0) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s uart dld boot patch end failed:%d(%d)\n",
-				__func__, ret, retry);
-		cancel_work_sync(&uart_dld_data.dld_work);
-		retry++;
-		if (retry < 10)
-			goto uart_dld;
-		else
-			return -110;
-	} else {
-		return 0;
-	}
-
-}
-#endif
-
-#if defined(FW_DOWNLOAD_BY_UART)
-static struct uart_dld_work_t {
-	struct work_struct dld_work;
-	struct completion completion_data;
-	char *fw_name;
-} uart_dld_data;
-
-void bes2600_load_firmware_uart_work(struct work_struct *work)
-{
-	int ret;
-#if defined(BES2600_LOAD_FW_TOOL_PATH) && defined(BES2600_LOAD_FW_TOOL_DEVICE)
-	char cmd_path[] = BES2600_LOAD_FW_TOOL_PATH;
-	char *cmd_argv[] = {cmd_path, BES2600_LOAD_FW_TOOL_DEVICE, uart_dld_data.fw_name, NULL};
-	char *cmd_envp[] = {"HOME=/", "PATH=/sbin:/bin:/user/bin:/system/bin:/usr/bin", NULL};
-#else
-	#error "BES uart download should specify fimrware load tool"
-#endif
-	complete(&uart_dld_data.completion_data);
-	if ((ret = call_usermodehelper(cmd_path, cmd_argv, cmd_envp, UMH_WAIT_PROC))) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "call_usermodehelper failed:%d\n", ret);
-	} else {
-		msleep(200);
-		complete(&uart_dld_data.completion_data);
-	}
-}
-
-#ifdef FW_DOWNLOAD_UART_DAEMON
-extern int bes2600_load_uevent(char *evn[]);
-#endif
-
-static int bes2600_load_firmware_uart_wrapper(struct sbus_ops *ops, char *name)
-{
-	int ret = 0;
-#ifdef FW_DOWNLOAD_UART_DAEMON
-	char driver[] = "DRIVER=bes2600_wlan";
-	char vendor[100] = "VENDOR_DESC=";
-	char *env[] = {driver, vendor, NULL};
-#endif
-	memset(&uart_dld_data, 0, sizeof(uart_dld_data));
-	init_completion(&uart_dld_data.completion_data);
-#ifndef FW_DOWNLOAD_UART_DAEMON
-	uart_dld_data.fw_name = name;
-#else
-	memcpy(vendor + strlen(vendor), name, strlen(name) + 1);
-#endif
-	INIT_WORK(&uart_dld_data.dld_work, bes2600_load_firmware_uart_work);
-
-#ifndef FW_DOWNLOAD_UART_DAEMON
-	schedule_work(&uart_dld_data.dld_work);
-	ret = wait_for_completion_interruptible_timeout(&uart_dld_data.completion_data, HZ);
-	if (ret <= 0) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s uart dld firmware start failed:%d\n",
-				__func__, ret);
-		return -110;
-	}
-
-	if (ops->reset) {
-		ops->reset(NULL);
-	}
-
-	ret = wait_for_completion_interruptible_timeout(&uart_dld_data.completion_data, 10 * HZ);
-	if (ret <= 0) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s uart dld firmware end failed:%d\n",
-				__func__, ret);
-		return -110;
-	} else {
-		return 0;
-	}
-
-#else
-
-	if (ops->reset) {
-		ops->reset(NULL);
-	}
-
-	if ((ret = bes2600_load_uevent(env))) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s uart dld firmware start failed:%d\n",
-				__func__, ret);
-	}
-	return ret;
-#endif
-}
-
-static int bes_read_dpd_data(struct sbus_ops *ops, struct sbus_priv *priv)
-{
-	int ret = 0, i;
-	u32 dpd_data_len, dpd_ready = 0;
-	u8 *dpd_data;
-	u32 *temp;
-	unsigned long dpd_started = jiffies;
-
-	do {
-		bes2600_reg_read(BES_SLAVE_STATUS_REG_ID, &dpd_ready, 4);
-		if (dpd_ready & BES_SLAVE_STATUS_WIFI_CALI_READY)
-			break;
-		else
-			msleep(1000);
-	} while (time_before(jiffies, dpd_started + 10 * HZ));
-	if (!(dpd_ready & BES_SLAVE_STATUS_WIFI_CALI_READY)) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "wait wifi cali timeout(%x)\n", dpd_ready);
-		return -110;
-	}
-
-	if ( (ret = bes2600_reg_read(BES_TX_CTRL_REG_ID, &dpd_data_len, 4))) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s get dpd data len failed(%d)\n", __func__, dpd_data_len);
-		goto exit;
-	}
-
-	dpd_data = bes2600_chrdev_get_dpd_buffer(dpd_data_len);
-	if (!dpd_data) {
-		ret = -ENOMEM;
-		goto exit;
-	}
-
-	ops->lock(priv);
-	ret = ops->sbus_memcpy_fromio(priv, BES_CALI_DATA_ADDR, dpd_data, dpd_data_len);
-	ops->unlock(priv);
-	if (ret) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "%s get dpd data failed(%d)\n", __func__, ret);
-		goto free_dpd;
-	} else {
-		temp = (u32 *)dpd_data;
-		for (i = 0; i < (dpd_data_len >> 2); i++) {
-			temp[i] = swab32(temp[i]);
-		}
-		ret = bes2600_chrdev_update_dpd_data();
-	}
-	return ret;
-free_dpd:
-	bes2600_chrdev_free_dpd_data();
-exit:
-	return ret;
-}
-
-static int bes_write_dpd_data(struct sbus_ops *ops, struct sbus_priv *priv)
-{
-	int ret;
-	u32 dpd_data_len = 0, cfg = BES_DLD_DPD_DATA_DONE;
-	const u8 *dpd_data = NULL;
-
-	dpd_data = bes2600_chrdev_get_dpd_data(&dpd_data_len);
-	BUG_ON(!dpd_data);
-
-	ops->lock(priv);
-	ret = ops->sbus_memcpy_toio(priv, BES_CALI_DATA_ADDR, dpd_data, dpd_data_len);
-	ops->unlock(priv);
-	if (ret) {
-		bes2600_err(BES2600_DBG_SPI, "%s rewrite dpd data failed:%d\n", __func__, ret);
-		return ret;
-	} else {
-		bes2600_err(BES2600_DBG_SPI, "%s rewrite dpd data success\n", __func__);
-	}
-	return bes2600_reg_write(BES_HOST_SUBINT_REG_ID, &cfg, 4);
-}
-
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-static int bes_write_factory_data(struct sbus_ops *ops, struct sbus_priv *priv)
-{
-	int ret = 0;
-	u32 factory_data_len = 0, cfg = BES_DLD_FACTORY_DATA_DONE;
-	u8 *factory_data = NULL;
-	u8 *file_buffer = NULL;
-
-	if (!(file_buffer = bes2600_factory_get_file_buffer()))
-		return -ENOMEM;
-
-	bes2600_factory_lock();
-	factory_data = bes2600_get_factory_cali_data(file_buffer, &factory_data_len, FACTORY_PATH);
-	if (!factory_data) {
-		bes2600_warn(BES2600_DBG_DOWNLOAD, "factory cali data get failed.\n");
-	} else {
-		bes2600_factory_data_check(factory_data);
-		factory_little_endian_cvrt(factory_data);
-		ops->lock(priv);
-		ret = ops->sbus_memcpy_toio(priv, BES_FACTORY_DATA_ADDR, factory_data, factory_data_len);
-		ops->unlock(priv);
-		if (ret) {
-			bes2600_err(BES2600_DBG_DOWNLOAD, "download factory data failed(%d)\n", ret);
-			return ret;
-		} else {
-			bes2600_err(BES2600_DBG_DOWNLOAD, "download factory data success:%x\n", *(u32 *)factory_data);
-		}
-	}
-	bes2600_factory_free_file_buffer(file_buffer);
-	bes2600_factory_unlock();
-
-	return bes2600_reg_write(BES_HOST_SUBINT_REG_ID, &cfg, 4);
-}
-#endif /* CONFIG_BES2600_CALIB_FROM_LINUX */
-
-static int bes_slave_sync(struct sbus_ops *ops, struct sbus_priv *priv)
-{
-	u32 sync_header;
-	u32 cfg = SPI_CONTINUOUS_CFG_VAL;
-	unsigned long sync_started = jiffies;
-
-	do {
-		bes2600_reg_read(BES_HOST_SYNC_REG_ID, &sync_header, 4);
-		if (sync_header != BES_SLAVE_SYNC_HEADER)
-			msleep(100);
-		else
-			break;
-	} while (time_before(jiffies, sync_started + 5 * HZ));
-
-	if (sync_header != BES_SLAVE_SYNC_HEADER) {
-		bes2600_err(BES2600_DBG_DOWNLOAD, "spi slave sync failed(%x)\n", sync_header);
-		return -110;
-	}
-
-	return bes2600_reg_write(SPI_RD_CFG_REG_ID, &cfg, 4);
-}
-
-int bes2600_load_firmware_uart(struct sbus_ops *ops, struct sbus_priv *priv)
-{
-	int ret;
-	u32 dpd_data_len = 0;
-	const u8 *dpd_data = NULL;
-	int fw_type = bes2600_chrdev_get_fw_type();
-	char *fw_name;
-
-	bes2600_info(BES2600_DBG_DOWNLOAD, "%s fw_type:%d.\n", __func__, fw_type);
-
-	if (fw_type == BES2600_FW_TYPE_BT) {
-		ret = bes2600_load_firmware_uart_wrapper(ops, BES2600_LOAD_BTRF_FW_NAME);
-	} else {
-reload:
-		dpd_data = bes2600_chrdev_get_dpd_data(&dpd_data_len);
-		if (!dpd_data) {
-			bes2600_info(BES2600_DBG_DOWNLOAD, "%s boot bin\n", __func__);
-			ret = bes2600_load_firmware_uart_wrapper(ops, BES2600_LOAD_BOOT_NAME);
-			if (ret) {
-				bes2600_err(BES2600_DBG_DOWNLOAD, "%s download boot failed:%d\n", __func__, ret);
-				goto exit;
-			}
-
-			if (ops->init)
-				ops->init(priv, NULL);
-
-			if ((ret = bes_slave_sync(ops, priv)))
-				goto exit;
-
-			if ((ret = bes_read_dpd_data(ops, priv)))
-				goto exit;
-
-			/* wifi nosignal: load best2002_fw_spi_nosignal.bin */
-			if (fw_type == BES2600_FW_TYPE_WIFI_NO_SIGNAL)
-				goto reload;
-
-			/* normal: judge whether load best2002_fw_spi.bin or not*/
-			if (!bes2600_chrdev_is_wifi_opened())
-				ret = 1;
-			else
-				goto reload;
-		} else {
-			fw_name = (fw_type == BES2600_FW_TYPE_WIFI_SIGNAL) ? BES2600_LOAD_FW_NAME : BES2600_LOAD_NOSIGNAL_FW_NAME;
-			if ((ret = bes2600_load_firmware_uart_wrapper(ops, fw_name))) {
-				bes2600_err(BES2600_DBG_SPI, "%s download normal fw failed:%d\n", __func__, ret);
-				goto exit;
-			}
-
-			if ((ret = bes_slave_sync(ops, priv)))
-				goto exit;
-
-#ifdef CONFIG_BES2600_CALIB_FROM_LINUX
-			if ((ret = bes_write_factory_data(ops, priv)))
-				goto exit;
-#endif
-			if ((ret = bes_write_dpd_data(ops, priv)))
-				goto exit;
-		}
-	}
-
-exit:
-	return ret;
-}
-#endif

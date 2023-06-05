@@ -26,6 +26,7 @@
 #include <linux/mmc/sdio_func.h>
 #include <linux/version.h>
 #include <linux/of_gpio.h>
+#include <linux/rfkill-wlan.h>
 
 #include "bes2600.h"
 #include "sbus.h"
@@ -34,23 +35,6 @@
 #include "bes2600_driver_mode.h"
 #include "bes_chardev.h"
 
-#ifdef PLAT_ROCKCHIP
-#include <linux/rfkill-wlan.h>
-#endif
-
-#ifdef PLAT_ALLWINNER
-#include <linux/sunxi-gpio.h>
-
-extern int sunxi_wlan_get_bus_index(void);
-extern void sunxi_mmc_rescan_card(unsigned id);
-extern void sw_mci_rescan_card(unsigned id, unsigned insert);
-extern void sunxi_wlan_set_power(bool on_off);
-#endif
-
-#if defined(BES2600_BOOT_UART_TO_SDIO)
-static struct sbus_ops bes2600_sdio_sbus_ops;
-extern int bes2600_boot_uart_to_sdio(struct sbus_ops *ops);
-#endif
 static void sdio_scan_work(struct work_struct *work);
 static void bes2600_sdio_power_down(struct sbus_priv *self);
 struct bes2600_platform_data_sdio *bes2600_get_platform_data(void);
@@ -79,12 +63,9 @@ struct sbus_priv {
 	long unsigned int gpio_wakup_flags;
 	struct mutex sbus_mutex;
 	bool retune_protected;
-#ifdef BES_SDIO_RXTX_TOGGLE
 	u8 next_toggle;
 	int tx_data_toggle;
 	int rx_data_toggle;
-#endif
-#ifdef BES_SDIO_RX_MULTIPLE_ENABLE
 	spinlock_t rx_queue_lock;
 	struct sk_buff_head rx_queue;
 	u8 *rx_buffer;
@@ -100,8 +81,6 @@ struct sbus_priv {
 	u32 rx_proc_cnt;
 	long unsigned int last_irq_timestamp;
 	long unsigned int last_rx_data_timestamp;
-#endif
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
 	u8 *tx_buffer;
 	struct list_head tx_bufferlist;
 	struct kmem_cache *tx_bufferlistpool;
@@ -113,10 +92,6 @@ struct sbus_priv {
 	u32 tx_xfer_cnt;
 	u32 tx_proc_cnt;
 	long unsigned int last_tx_data_timestamp;
-#endif
-#ifndef SDIO_HOST_ADMA_SUPPORT
-	u8 *single_gathered_buffer;
-#endif
 	bool unregister_in_process;
 };
 
@@ -139,17 +114,10 @@ static const struct sdio_device_id bes2600_sdio_ids[] = {
 	{ /* end: all zeroes */			},
 };
 
-#ifdef BES2600_GPIO_WAKEUP_AP
-#ifdef PLAT_ALLWINNER
-extern int sunxi_wlan_get_oob_irq_flags(void);
-extern int sunxi_wlan_get_oob_irq(void);
-#endif
 static int bes2600_gpio_wakeup_ap_config(struct sbus_priv *priv);
-#endif
 
 /* sbus_ops implemetation */
 
-#ifdef CONFIG_BES2600_WLAN_BES
 static inline unsigned int sdio_max_byte_size(struct sdio_func *func)
 {
 	unsigned mval = min(func->card->host->max_seg_size, func->card->host->max_blk_size);
@@ -168,34 +136,26 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 	unsigned remainder = size;
 	unsigned max_blocks, align_blocks, pads;
 
-#ifdef BES_SDIO_RXTX_TOGGLE
 	struct sbus_priv *self = NULL;
-#endif
 
 	struct mmc_request mrq;
 	struct mmc_command cmd;
 	struct mmc_data data;
 	struct scatterlist sg[2];
 
-#ifdef SDIO_HOST_ADMA_SUPPORT
 	struct scatterlist *next;
-#endif
 
-#ifdef SDIO_HOST_ADMA_SUPPORT
 	u8 *pad_buf = (u8 *)kmalloc(func->cur_blksize, GFP_KERNEL);
 	if (!pad_buf)
 		return -ENOMEM;
-#endif
 
 	if (!func || (func->num > 7) || (!data_buf) || (!size)) {
 		ret = -EINVAL;
 		goto out;
 	}
 
-#ifdef BES_SDIO_RXTX_TOGGLE
 	self = sdio_get_drvdata(func);
 	BUG_ON(!self);
-#endif
 
 	if (func->card->cccr.multi_block && size > sdio_max_byte_size(func) ) {
 		max_blocks = min(func->card->host->max_blk_count, 511u);
@@ -224,7 +184,6 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 		cmd.arg |= 0x04000000;
 		cmd.arg |= size << 9;
 
-#ifdef BES_SDIO_RXTX_TOGGLE
 		if (likely(self->fw_started == true)) {
 			cmd.arg &= ~(1 << 25);
 			if (write) {
@@ -235,7 +194,6 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 				++self->rx_data_toggle;
 			}
 		}
-#endif
 
 		cmd.arg |= (0x08000000 | align_blocks);
 		cmd.flags = MMC_RSP_SPI_R5 | MMC_RSP_R5 | MMC_CMD_ADTC;
@@ -246,7 +204,6 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 
 		data.sg = sg;
 		data.sg_len = 1;
-#ifdef SDIO_HOST_ADMA_SUPPORT
 		sg_init_table(sg, 2);
 		sg_set_buf(sg, data_buf, size);
 		if (pads) {
@@ -254,20 +211,6 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 			sg_set_buf(next, pad_buf, pads);
 			data.sg_len = 2;
 		}
-#else
-		sg_init_table(sg, 1);
-		if (unlikely(pads)) {
-			if (unlikely(size > MAX_SDIO_TRANSFER_LEN)) {
-				WARN_ON(1);
-				return -EINVAL;
-			}
-			if (write)
-				memcpy(self->single_gathered_buffer, data_buf, size);
-			sg_set_buf(sg, self->single_gathered_buffer, size + pads);
-		} else {
-			sg_set_buf(sg, data_buf, size);
-		}
-#endif
 
 		mmc_set_data_timeout(&data, func->card);
 
@@ -293,40 +236,25 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 			ret = -ERANGE;
 			goto out;
 		}
-
-#ifndef SDIO_HOST_ADMA_SUPPORT
-		if (pads && (!write)) {
-			memcpy(data_buf, self->single_gathered_buffer, size);
-		}
-#endif
-
 	} else {
 		while (remainder) {
 			size = min(remainder, sdio_max_byte_size(func));
 
 			bes2600_dbg(BES2600_DBG_SDIO, "%s size=%d dir=%d", __func__, size, write);
 			if (write) {
-#ifndef BES_SDIO_RXTX_TOGGLE
-				ret = sdio_memcpy_toio(func, size, data_buf, size);
-#else
 				if (likely(self->fw_started == true)) {
 					ret = sdio_memcpy_toio(func, size | ((self->tx_data_toggle & 0x1) << 16), data_buf, size);
 					++self->tx_data_toggle;
 				} else {
 					ret = sdio_memcpy_toio(func, size, data_buf, size);
 				}
-#endif
 			} else {
-#ifndef BES_SDIO_RXTX_TOGGLE
-				ret = sdio_memcpy_fromio(func, data_buf, size, size);
-#else
 				if (likely(self->fw_started == true)) {
 					ret = sdio_memcpy_fromio(func, data_buf, size | ((self->rx_data_toggle & 0x1) << 16), size);
 					++self->rx_data_toggle;
 				} else {
 					ret = sdio_memcpy_fromio(func, data_buf, size, size);
 				}
-#endif
 			}
 			if (ret)
 				goto out;
@@ -336,13 +264,10 @@ static int bes_sdio_memcpy_io_helper(struct sdio_func *func, int write, void *da
 		}
 	}
 out:
-#ifdef SDIO_HOST_ADMA_SUPPORT
 	kfree(pad_buf);
-#endif
 	if (ret) {
 		bes2600_err(BES2600_DBG_SDIO, "%s, err=%d(%d:%p:%d)",
 				__func__, ret, func->num, data_buf, size);
-#ifdef BES_SDIO_RXTX_TOGGLE
 				if (self && self->fw_started == true) {
 					if (write)
 						--self->tx_data_toggle;
@@ -350,27 +275,9 @@ out:
 						--self->rx_data_toggle;
 					bes2600_err(BES2600_DBG_SDIO, "%s,toggle count:%u,%u\n", __func__, self->tx_data_toggle, self->rx_data_toggle);
 				}
-#endif
 	}
 	return ret;
 }
-#endif
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,56))
-static void sdio_retune_hold_now(struct sdio_func *func)
-{
-	func->card->host->retune_now = 0;
-	func->card->host->hold_retune += 1;
-}
-
-static void sdio_retune_release(struct sdio_func *func)
-{
-	if (func->card->host->hold_retune)
-		func->card->host->hold_retune -= 1;
-	else
-		WARN_ON(1);
-}
-#endif
 
 static int bes2600_sdio_memcpy_fromio(struct sbus_priv *self,
 				     unsigned int addr,
@@ -431,7 +338,6 @@ static int bes2600_sdio_reg_write(struct sbus_priv *self, u32 reg,
 	return ret;
 }
 
-#ifndef CONFIG_BES2600_USE_GPIO_IRQ
 static void bes2600_sdio_irq_handler(struct sdio_func *func)
 {
 	struct sbus_priv *self = sdio_get_drvdata(func);
@@ -452,75 +358,6 @@ static void bes2600_sdio_irq_handler(struct sdio_func *func)
 		spin_unlock_irqrestore(&self->lock, flags);
 	}
 }
-#else /* CONFIG_BES2600_USE_GPIO_IRQ */
-static u32 bes2600_gpio_irq_handler(void *dev_id)
-{
-	struct sbus_priv *self = (struct sbus_priv *)dev_id;
-
-	bes2600_dbg(BES2600_DBG_SDIO, "\n %s called \n", __func__);
-	BUG_ON(!self);
-	if (self->irq_handler)
-		self->irq_handler(self->irq_priv);
-	return 0;
-}
-
-static int bes2600_request_irq(struct sbus_priv *self,
-			      u32 handler)
-{
-	int ret = 0;
-	int func_num;
-	const struct resource *irq = self->pdata->irq;
-	u8 cccr;
-	int ret0 = 0;
-
-#ifdef PLAT_ALLWINNER_SUN6I   // for Allwinner we define plat specific API to allocate IRQ line
-		aw_gpio_irq_handle = sw_gpio_irq_request(irq->start, TRIG_EDGE_POSITIVE, (peint_handle)handler, self);
-		if (aw_gpio_irq_handle == 0) {
-			bes2600_err(BES2600_DBG_SDIO, "[%s]  err sw_gpio_irq_request..   :%d\n", __func__,aw_gpio_irq_handle);
-			return -1;
-		} else
-		{
-			ret = 0;
-		}
-#endif  // PLAT_ALLWINNER_SUN6I
-
-	/* Hack to access Fuction-0 */
-	func_num = self->func->num;
-	self->func->num = 0;
-
-	cccr = sdio_readb(self->func, SDIO_CCCR_IENx, &ret);
-	if (WARN_ON(ret))
-		goto set_func;
-
-	/* Master interrupt enable ... */
-	cccr |= BIT(0);
-
-	/* ... for our function */
-	cccr |= BIT(func_num);
-
-	sdio_writeb(self->func, cccr, SDIO_CCCR_IENx, &ret);
-	if (WARN_ON(ret))
-		goto set_func;
-
-	/* Restore the WLAN function number */
-	self->func->num = func_num;
-	return 0;
-
-set_func:
-	//AW judge sdio read write timeout, 1s
-	ret0 = sw_mci_check_r1_ready(self->func->card->host, 1000);
-	if (ret0 != 0)
-		bes2600_err(BES2600_DBG_SDIO, ("%s data timeout.\n", __FUNCTION__));
-
-	self->func->num = func_num;
-#ifdef PLAT_ALLWINNER_SUN6I
-	sw_gpio_irq_free(aw_gpio_irq_handle);
-	aw_gpio_irq_handle = 0;
-#endif
-	bes2600_err(BES2600_DBG_SDIO, "[%s]  fail exiting sw_gpio_irq_request..   :%d\n",__func__, ret);
-	return ret;
-}
-#endif /* CONFIG_BES2600_USE_GPIO_IRQ */
 
 static int bes2600_sdio_irq_subscribe(struct sbus_priv *self,
 				     sbus_irq_handler handler,
@@ -539,12 +376,7 @@ static int bes2600_sdio_irq_subscribe(struct sbus_priv *self,
 
 	bes2600_dbg(BES2600_DBG_SDIO,  "SW IRQ subscribe\n");
 	sdio_claim_host(self->func);
-#ifndef CONFIG_BES2600_USE_GPIO_IRQ
 	ret = sdio_claim_irq(self->func, bes2600_sdio_irq_handler);
-#else
-	mdelay(10);
-	ret = bes2600_request_irq(self, bes2600_gpio_irq_handler);
-#endif
 	sdio_release_host(self->func);
 	return ret;
 }
@@ -553,29 +385,12 @@ static int bes2600_sdio_irq_unsubscribe(struct sbus_priv *self)
 {
 	int ret = 0;
 	unsigned long flags;
-#ifdef CONFIG_BES2600_USE_GPIO_IRQ
-	const struct resource *irq = self->pdata->irq;
-#ifdef PLAT_ALLWINNER_SUN6I
-	sw_gpio_irq_free(aw_gpio_irq_handle);
-	aw_gpio_irq_handle = 0;
-#endif
-#endif
 
 	WARN_ON(!self->irq_handler);
 	if (!self->irq_handler)
 		return 0;
 
 	bes2600_dbg(BES2600_DBG_SDIO, "SW IRQ unsubscribe\n");
-
-/*
-#ifndef CONFIG_BES2600_USE_GPIO_IRQ
-	sdio_claim_host(self->func);
-	ret = sdio_release_irq(self->func);
-	sdio_release_host(self->func);
-#else
-	free_irq(irq->start, self);
-#endif  //CONFIG_BES2600_USE_GPIO_IRQ
-*/
 
 	spin_lock_irqsave(&self->lock, flags);
 	self->irq_priv = NULL;
@@ -589,23 +404,8 @@ static int bes2600_sdio_off(const struct bes2600_platform_data_sdio *pdata)
 {
 	bes2600_info(BES2600_DBG_SDIO, "%s enter\n", __func__);
 
-#if defined(PLAT_ALLWINNER)
-	sunxi_wlan_set_power(false);
-#endif
-
-#if defined(PLAT_ROCKCHIP)
 	rockchip_wifi_set_carddetect(0);
 	rockchip_wifi_power(0);
-#endif
-
-	if (pdata == NULL)
-		return 0;
-
-#ifdef BES2600_INDEPENDENT_EVB
-	if (gpio_is_valid(pdata->powerup)) {
-		gpio_direction_output(pdata->powerup, 0);
-	}
-#endif
 
 	return 0;
 }
@@ -615,28 +415,10 @@ static int bes2600_sdio_on(const struct bes2600_platform_data_sdio *pdata)
 
 	bes2600_info(BES2600_DBG_SDIO, "%s enter\n", __func__);
 
-#if defined(PLAT_ALLWINNER)
-	sunxi_wlan_set_power(true);
-#endif
-
-#ifdef PLAT_ROCKCHIP
 	rockchip_wifi_power(0);
 	rockchip_wifi_power(1);
 	bes2600_chrdev_start_bus_probe();
 	rockchip_wifi_set_carddetect(1);
-#endif
-
-	if (pdata != NULL) {
-#ifdef BES2600_INDEPENDENT_EVB
-		if (gpio_is_valid(pdata->powerup)) {
-			gpio_direction_output(pdata->powerup, 1);
-		}
-#endif
-	}
-
-#if defined(BES2600_BOOT_UART_TO_SDIO)
-	return bes2600_boot_uart_to_sdio(&bes2600_sdio_sbus_ops);
-#endif
 
 	return 0;
 }
@@ -683,108 +465,20 @@ void sdio_work_debug(struct sbus_priv *self)
 	mutex_unlock(&self->sbus_mutex);
 }
 
-#ifndef BES_SDIO_OPTIMIZED_LEN
-static u8 const crc8_table[256] = {
-	0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15,
-	0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D,
-	0x70, 0x77, 0x7E, 0x79, 0x6C, 0x6B, 0x62, 0x65,
-	0x48, 0x4F, 0x46, 0x41, 0x54, 0x53, 0x5A, 0x5D,
-	0xE0, 0xE7, 0xEE, 0xE9, 0xFC, 0xFB, 0xF2, 0xF5,
-	0xD8, 0xDF, 0xD6, 0xD1, 0xC4, 0xC3, 0xCA, 0xCD,
-	0x90, 0x97, 0x9E, 0x99, 0x8C, 0x8B, 0x82, 0x85,
-	0xA8, 0xAF, 0xA6, 0xA1, 0xB4, 0xB3, 0xBA, 0xBD,
-	0xC7, 0xC0, 0xC9, 0xCE, 0xDB, 0xDC, 0xD5, 0xD2,
-	0xFF, 0xF8, 0xF1, 0xF6, 0xE3, 0xE4, 0xED, 0xEA,
-	0xB7, 0xB0, 0xB9, 0xBE, 0xAB, 0xAC, 0xA5, 0xA2,
-	0x8F, 0x88, 0x81, 0x86, 0x93, 0x94, 0x9D, 0x9A,
-	0x27, 0x20, 0x29, 0x2E, 0x3B, 0x3C, 0x35, 0x32,
-	0x1F, 0x18, 0x11, 0x16, 0x03, 0x04, 0x0D, 0x0A,
-	0x57, 0x50, 0x59, 0x5E, 0x4B, 0x4C, 0x45, 0x42,
-	0x6F, 0x68, 0x61, 0x66, 0x73, 0x74, 0x7D, 0x7A,
-	0x89, 0x8E, 0x87, 0x80, 0x95, 0x92, 0x9B, 0x9C,
-	0xB1, 0xB6, 0xBF, 0xB8, 0xAD, 0xAA, 0xA3, 0xA4,
-	0xF9, 0xFE, 0xF7, 0xF0, 0xE5, 0xE2, 0xEB, 0xEC,
-	0xC1, 0xC6, 0xCF, 0xC8, 0xDD, 0xDA, 0xD3, 0xD4,
-	0x69, 0x6E, 0x67, 0x60, 0x75, 0x72, 0x7B, 0x7C,
-	0x51, 0x56, 0x5F, 0x58, 0x4D, 0x4A, 0x43, 0x44,
-	0x19, 0x1E, 0x17, 0x10, 0x05, 0x02, 0x0B, 0x0C,
-	0x21, 0x26, 0x2F, 0x28, 0x3D, 0x3A, 0x33, 0x34,
-	0x4E, 0x49, 0x40, 0x47, 0x52, 0x55, 0x5C, 0x5B,
-	0x76, 0x71, 0x78, 0x7F, 0x6A, 0x6D, 0x64, 0x63,
-	0x3E, 0x39, 0x30, 0x37, 0x22, 0x25, 0x2C, 0x2B,
-	0x06, 0x01, 0x08, 0x0F, 0x1A, 0x1D, 0x14, 0x13,
-	0xAE, 0xA9, 0xA0, 0xA7, 0xB2, 0xB5, 0xBC, 0xBB,
-	0x96, 0x91, 0x98, 0x9F, 0x8A, 0x8D, 0x84, 0x83,
-	0xDE, 0xD9, 0xD0, 0xD7, 0xC2, 0xC5, 0xCC, 0xCB,
-	0xE6, 0xE1, 0xE8, 0xEF, 0xFA, 0xFD, 0xF4, 0xF3
-};
-
-static u8 bes_crc8(const u8 *data, unsigned len)
-{
-	u8 crc = 0;
-
-	while(len--)
-		crc = crc8_table[crc ^ *data++];
-
-	return crc;
-}
-#endif
-
 int bes2600_sdio_read_ctrl(struct sbus_priv *self, u32 *ctrl_reg)
 {
 	u8 data[4];
-	#ifndef BES_SDIO_OPTIMIZED_LEN
-	u8 check;
-	u16 pkts, len;
-	#endif
 	int ret = 0, again = 0;
 	*ctrl_reg = 0;
 
 	/* clear sdio slave gen interrupt */
 	ret = bes2600_sdio_reg_read(self, BES_TX_CTRL_REG_ID + 1, data, 1);
-	#ifndef BES_SDIO_OPTIMIZED_LEN
-	ret = bes2600_sdio_reg_read(self, BES_TX_NEXT_LEN_REG_ID, data, 4);
-	#endif
 	if (unlikely(ret)) {
 		bes2600_err(BES2600_DBG_SDIO, "[SBUS] Failed(%d) to read control register.\n", ret);
 		return ret;
 	}
 	self->rx_total_ctrl_cnt++;
 
-	#ifndef BES_SDIO_OPTIMIZED_LEN
-	check = bes_crc8((const u8 *)data, 3);
-	if (data[3] == check) {
-		/* length field crc8 pass */
-		*ctrl_reg = *(u32 *)data;
-		if (((data[2] >> 7) & 0x1) == self->next_toggle) {
-			/* toggle valid */
-			*ctrl_reg &= (~0xff800000);
-		} else {
-			/* last toggle */
-			*ctrl_reg = 0;
-			again = 1;
-		}
-
-		if (*ctrl_reg) {
-			/* length field valid */
-			again = 1;
-			pkts = ((*ctrl_reg) >> 16) & 0x7f;
-			len = (*ctrl_reg) & 0xffff;
-			if (pkts && len) {
-				self->next_toggle_debug = *(u32 *)data;
-				self->next_toggle ^= 1;
-			} else {
-				*ctrl_reg = 0;
-			}
-		}
-	} else {
-		/* length field crc fail */
-		//pr_err("%s, crc err:%x,%x,%x,%x,%x\n", __func__, data[0], data[1], data[2], data[3], check);
-		//msleep(1);
-		*ctrl_reg = 0;
-		again = 1;
-	}
-	#else
 	if (data[0] & 0x7f) {
 		/* length field valid */
 		again = 1;
@@ -807,11 +501,8 @@ int bes2600_sdio_read_ctrl(struct sbus_priv *self, u32 *ctrl_reg)
 			again = 1;
 	}
 	self->rx_last_ctrl = data[0];
-	#endif
 	return again;
 }
-
-#ifdef BES_SDIO_RX_MULTIPLE_ENABLE
 
 static int bes2600_sdio_packets_check(u32 ctrl_reg, u8 *packets)
 {
@@ -822,13 +513,7 @@ static int bes2600_sdio_packets_check(u32 ctrl_reg, u8 *packets)
 
 	/* bit 23-16 indicate count of packets */
 	u32 packets_cnt;
-	#ifndef BES_SDIO_OPTIMIZED_LEN
-	packets_cnt = PACKET_COUNT(ctrl_reg);
-	if (WARN_ON(packets_cnt > BES_SDIO_RX_MULTIPLE_NUM))
-		return -200;
-	#else
 	packets_cnt = BES_SDIO_RX_MULTIPLE_NUM;
-	#endif
 
 	/* bit 15-0 indicate totoal length of packets */
 	packets_length = PACKET_TOTAL_LEN(ctrl_reg);
@@ -850,25 +535,17 @@ static int bes2600_sdio_packets_check(u32 ctrl_reg, u8 *packets)
 			}
 		}
 		total_cal += single;
-		#ifdef BES_SDIO_OPTIMIZED_LEN
 		if ((!pMsg->MsgLen) || (total_cal == packets_length)) {
 			//pr_info("%s, contain %d packets\n", __func__, i);
 			break;
 		}
-		#endif
 	}
 	bes2600_dbg(BES2600_DBG_SDIO, "%s, %d,%u,%u\n", __func__, packets_cnt, packets_length, total_cal);
 
-	#ifndef BES_SDIO_OPTIMIZED_LEN
-	if (WARN_ON(packets_length != total_cal)) {
-		return -202;
-	}
-	#else
 	if (packets_length < total_cal) {
 		pr_err("%s,%d pkt len=%u, total len=%u", __func__, __LINE__, packets_length, total_cal);
 		return -202;
 	}
-	#endif
 
 	return 0;
 }
@@ -876,20 +553,14 @@ static int bes2600_sdio_packets_check(u32 ctrl_reg, u8 *packets)
 static int bes2600_sdio_extract_packets(struct sbus_priv *self, u32 ctrl_reg, u8 *data)
 {
 	int i, alloc_retry = 0;
-	#ifndef BES_SDIO_OPTIMIZED_LEN
-	u8 packets_cnt = PACKET_COUNT(ctrl_reg);
-	#else
 	u8 packets_cnt = BES_SDIO_RX_MULTIPLE_NUM;
-	#endif
 	u16 packet_len, pos = 0;
 	struct sk_buff *skb;
 
 	for (i = 0; i < packets_cnt; i++) {
 		packet_len = ((struct HI_MSG_HDR *)&(data[pos]))->MsgLen;
-		#ifdef BES_SDIO_OPTIMIZED_LEN
 		if (!packet_len)
 			break;
-		#endif
 		do {
 			skb = dev_alloc_skb(packet_len);
 			if (likely(skb))
@@ -911,10 +582,8 @@ static int bes2600_sdio_extract_packets(struct sbus_priv *self, u32 ctrl_reg, u8
 		spin_unlock(&self->rx_queue_lock);
 		packet_len = (packet_len + 3) & (~0x3);
 		pos += packet_len;
-		#ifdef BES_SDIO_OPTIMIZED_LEN
 		if (pos == PACKET_TOTAL_LEN(ctrl_reg))
 			break;
-		#endif
 	}
 	return 0;
 }
@@ -1011,14 +680,7 @@ failed:
 
 static void sdio_scan_work(struct work_struct *work)
 {
-#ifdef PLAT_ALLWINNER
-	//sw_mci_rescan_card(AW_SDIOID, 1);
-	sunxi_mmc_rescan_card(sunxi_wlan_get_bus_index());
-#endif
-
-#ifdef PLAT_ROCKCHIP
 	rockchip_wifi_set_carddetect(1);
-#endif
 	bes2600_info(BES2600_DBG_SDIO, "%s: power down, rescan card\n", __FUNCTION__);
 }
 
@@ -1043,10 +705,6 @@ static void *bes2600_sdio_pipe_read(struct sbus_priv *self)
 	return skb;
 }
 
-#endif
-
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
-
 struct bes_sdio_tx_list_t {
 	struct list_head node;
 	u8 *buf;
@@ -1060,53 +718,26 @@ static int bes_sdio_memcpy_to_io_helper(struct sdio_func *func, unsigned origin_
 	u32 compensate;
 	unsigned size = origin_size & (~0x3);
 
-#ifdef BES_SDIO_RXTX_TOGGLE
 	struct sbus_priv *self = NULL;
-#endif
 
-#ifdef SDIO_HOST_ADMA_SUPPORT
 	u32 sg_compensate_num = sg_num;
-#else
-	int i, already, separate;
-	struct scatterlist sg_copy, *element;
-#endif
 
 	struct mmc_request mrq;
 	struct mmc_command cmd;
 	struct mmc_data data;
 
-#ifdef BES_SDIO_RXTX_TOGGLE
 	self = sdio_get_drvdata(func);
-#endif
 
 	if (size && func->card->cccr.multi_block) {
 
 		align_blocks = (size + func->cur_blksize - 1) / func->cur_blksize;
 		bes2600_dbg(BES2600_DBG_SDIO, "%s sz=%u blk=%u", __func__, size, align_blocks);
 		compensate = align_blocks * func->cur_blksize - size;
-#ifdef SDIO_HOST_ADMA_SUPPORT
 		if (compensate) {
 			sg_set_buf(&sg[sg_num], self->tx_buffer, compensate);
 			sg_compensate_num = sg_num + 1;
 		}
 		sg_mark_end(&sg[sg_compensate_num - 1]);
-#else
-		if (WARN_ON(size + compensate > MAX_SDIO_TRANSFER_LEN))
-			return -EINVAL;
-		already = 0;
-		separate = origin_size & 3;
-		if (separate == 3)
-			separate = 1632;
-		else
-			separate = (separate + 1) * 512;
-		for (i = 0; i < sg_num; i++) {
-			element = &sg[i];
-			memcpy(&self->single_gathered_buffer[already], page_address(sg_page(element)) + element->offset,
-					element->length);
-			already += separate;
-		}
-		sg_set_buf(&sg_copy, self->single_gathered_buffer, size + compensate);
-#endif
 
 		memset(&mrq, 0, sizeof(mrq));
 		memset(&cmd, 0, sizeof(cmd));
@@ -1121,13 +752,11 @@ static int bes_sdio_memcpy_to_io_helper(struct sdio_func *func, unsigned origin_
 		cmd.arg |= 0x04000000;
 		cmd.arg |= (origin_size) << 9;
 
-#ifdef BES_SDIO_RXTX_TOGGLE
 		if (likely(self->fw_started == true)) {
 			cmd.arg &= ~(1 << 25);
 			cmd.arg |= ((self->tx_data_toggle & 0x1) << 25);
 			++self->tx_data_toggle;
 		}
-#endif
 
 		cmd.arg |= 0x08000000 | align_blocks;
 		cmd.flags = MMC_RSP_SPI_R5 | MMC_RSP_R5 | MMC_CMD_ADTC;
@@ -1136,13 +765,8 @@ static int bes_sdio_memcpy_to_io_helper(struct sdio_func *func, unsigned origin_
 		data.blocks = align_blocks;
 		data.flags = MMC_DATA_WRITE;
 
-#ifdef SDIO_HOST_ADMA_SUPPORT
 		data.sg = sg;
 		data.sg_len = sg_compensate_num;
-#else
-		data.sg = &sg_copy;
-		data.sg_len = 1;
-#endif
 
 		mmc_set_data_timeout(&data, func->card);
 
@@ -1173,10 +797,8 @@ static int bes_sdio_memcpy_to_io_helper(struct sdio_func *func, unsigned origin_
 		ret = -EINVAL;
 	}
 out:
-#ifdef BES_SDIO_RXTX_TOGGLE
 	if (unlikely(ret))
 		self->tx_data_toggle--;
-#endif
 	return ret;
 }
 
@@ -1319,24 +941,18 @@ static int bes2600_sdio_pipe_send(struct sbus_priv *self, u8 pipe, u32 len, u8 *
 	return 0;
 
 }
-#endif
 
 static int bes2600_sdio_misc_init(struct sbus_priv *self, struct bes2600_common *ar)
 {
-#ifdef BES_SDIO_RXTX_TOGGLE
 	self->rx_data_toggle = 0;
 	self->tx_data_toggle = 0;
 	self->next_toggle = 0;
-#endif
-#ifdef BES_SDIO_RX_MULTIPLE_ENABLE
 	spin_lock_init(&self->rx_queue_lock);
 	skb_queue_head_init(&self->rx_queue);
 	self->rx_buffer = (u8 *)__get_dma_pages(GFP_KERNEL, get_order(1632 * BES_SDIO_RX_MULTIPLE_NUM));
 	if (!self->rx_buffer)
 		return -ENOMEM;
 	INIT_WORK(&self->rx_work, sdio_rx_work);
-#endif
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
 	INIT_LIST_HEAD(&self->tx_bufferlist);
 	spin_lock_init(&self->tx_bufferlock);
 	self->tx_buffer = (u8 *)kmalloc(512, GFP_KERNEL);
@@ -1358,39 +974,17 @@ err1:
 err2:
 	free_pages((unsigned long)self->rx_buffer, get_order(1632 * BES_SDIO_RX_MULTIPLE_NUM));
 	return -ENOMEM;
-#endif
-	return 0;
 }
 
-#if defined(PLAT_ALLWINNER)|| defined (PLAT_ROCKCHIP)
 static struct bes2600_platform_data_sdio bes_sdio_plat_data = {
-#if defined(BES2600_INDEPENDENT_EVB)
-	.reset = GPIOA(9),
-	.powerup = GPIOC(3),
-	.wakeup = -1,
-#elif defined(BES2600_INTEGRATED_MODULE_V1)
-	.reset = GPIOA(0),
-	.powerup = -1,
-	.wakeup = -1,
-#elif defined(BES2600_INTEGRATED_MODULE_V2)
-	.reset = GPIOM(2),
-	.powerup = -1,
-	.wakeup = GPIOM(5),
-#elif defined(PLAT_ROCKCHIP)
 	.reset = -1,
 	.powerup = -1,
 	.wakeup = -1,
-#endif
 };
-#endif
 
 struct bes2600_platform_data_sdio *bes2600_get_platform_data(void)
 {
-#if defined(PLAT_ALLWINNER)|| defined (PLAT_ROCKCHIP)
 	return &bes_sdio_plat_data;
-#else
-	return NULL;
-#endif
 }
 
 static void bes2600_get_gpio_from_dts(int *gpio_num, const char *gpio_name)
@@ -1727,13 +1321,9 @@ int bes2600_sdio_active(struct sbus_priv *self, int sub_system)
 		ret = 0;
 	}
 
-#ifdef BES2600_GPIO_WAKEUP_AP
 	if (sub_system == SUBSYSTEM_WIFI ||
 		sub_system == SUBSYSTEM_BT)
 		ret = bes2600_gpio_wakeup_ap_config(self);
-#else
-	ret = 0;
-#endif
 	/* prevent concurrent access */
 	mutex_unlock(&self->sbus_mutex);
 
@@ -1746,14 +1336,9 @@ err:
 
 static void bes2600_sdio_empty_work(struct sbus_priv *self)
 {
-#ifdef BES_SDIO_RX_MULTIPLE_ENABLE
 	struct sk_buff *skb;
-#endif
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
 	struct bes_sdio_tx_list_t *tx_buffer, *temp;
-#endif
 
-#ifdef BES_SDIO_RX_MULTIPLE_ENABLE
 	cancel_work_sync(&self->rx_work);
 	while (1) {
 		skb = skb_dequeue(&self->rx_queue);
@@ -1770,9 +1355,7 @@ static void bes2600_sdio_empty_work(struct sbus_priv *self)
 	self->rx_data_cnt = 0;
 	self->rx_xfer_cnt = 0;
 	self->rx_proc_cnt = 0;
-#endif
 
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
 	cancel_work_sync(&self->tx_work);
 	list_for_each_entry_safe(tx_buffer, temp, &self->tx_bufferlist, node) {
 		list_del_init(&tx_buffer->node);
@@ -1781,18 +1364,12 @@ static void bes2600_sdio_empty_work(struct sbus_priv *self)
 	self->tx_data_cnt = 0;
 	self->tx_xfer_cnt = 0;
 	self->tx_proc_cnt = 0;
-#endif
-
-#ifdef BES_SDIO_RXTX_TOGGLE
 	self->rx_data_toggle = 0;
 	self->tx_data_toggle = 0;
 	self->next_toggle = 0;
-#endif
 }
 
-#ifdef BES2600_GPIO_WAKEUP_AP
 static void bes2600_wlan_bt_hostwake_unregister(void);
-#endif
 
 int bes2600_sdio_deactive(struct sbus_priv *self, int sub_system)
 {
@@ -1919,51 +1496,19 @@ static int bes2600_sdio_power_up(void)
 
 	ret = bes2600_sdio_on(pdata);
 	if (ret)
-		goto err_on;
-
-
-#ifdef PLAT_ALLWINNER
-	mdelay(10);
-	bes2600_chrdev_start_bus_probe();
-	//sw_mci_rescan_card(AW_SDIOID, 1);
-	sunxi_mmc_rescan_card(sunxi_wlan_get_bus_index());
-	bes2600_info(BES2600_DBG_SDIO, "%s: power up, rescan card.\n", __FUNCTION__);
-#endif
+		return ret;
 
 	return 0;
-
-err_on:
-	return ret;
 }
 
 static void bes2600_sdio_power_down(struct sbus_priv *self)
 {
-#ifdef POWER_DOWN_BY_MSG
-	u32 cfg = BES_HOST_INT | BES_SUBSYSTEM_SYSTEM_CLOSE;
-	u8 tmp_val = 0;
-	int ret = 0;
-
-	sdio_claim_host(self->func);
-	tmp_val = (cfg >> 8) & 0xff;
-	sdio_writeb(self->func, tmp_val, BES_HOST_INT_REG_ID + 1, &ret);
-	tmp_val = cfg & 0xff;
-	sdio_writeb(self->func, tmp_val, BES_HOST_INT_REG_ID, &ret);
-	sdio_release_host(self->func);
-#else
-#if defined(PLAT_ROCKCHIP)
 	rockchip_wifi_power(0);
-#endif
-
-#if defined(PLAT_ALLWINNER)
-	sunxi_wlan_set_power(false);
-#endif
-#endif
 
 	msleep(10);
 
 	self->func->card->host->caps &= ~MMC_CAP_NONREMOVABLE;
 	schedule_work(&self->sdio_scan_work);
-
 }
 
 static int bes2600_sdio_power_switch(struct sbus_priv *self, int on)
@@ -2011,12 +1556,8 @@ static struct sbus_ops bes2600_sdio_sbus_ops = {
 	.sbus_reg_read		= bes2600_sdio_reg_read,
 	.sbus_reg_write		= bes2600_sdio_reg_write,
 	.init			= bes2600_sdio_misc_init,
-#ifdef BES_SDIO_RX_MULTIPLE_ENABLE
 	.pipe_read		= bes2600_sdio_pipe_read,
-#endif
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
 	.pipe_send		= bes2600_sdio_pipe_send,
-#endif
 	.sbus_active		= bes2600_sdio_active,
 	.sbus_deactive		= bes2600_sdio_deactive,
 	.power_switch		= bes2600_sdio_power_switch,
@@ -2057,9 +1598,6 @@ static int bes2600_sdio_probe(struct sdio_func *func,
 		bes2600_dbg(BES2600_DBG_SDIO, "Can't allocate SDIO sbus_priv.");
 		return -ENOMEM;
 	}
-#ifdef PLAT_ALLWINNER_SUN6I
-	aw_gpio_irq_handle = 0;
-#endif
 	spin_lock_init(&self->lock);
 	self->pdata = bes2600_get_platform_data();
 	self->func = func;
@@ -2070,19 +1608,7 @@ static int bes2600_sdio_probe(struct sdio_func *func,
 	mutex_init(&self->io_mutex);
 	mutex_init(&self->sbus_mutex);
 	INIT_WORK(&self->sdio_scan_work, sdio_scan_work);
-#ifndef SDIO_HOST_ADMA_SUPPORT
-	if ((MAX_SDIO_TRANSFER_LEN < 1632 * BES_SDIO_RX_MULTIPLE_NUM) ||
-			(MAX_SDIO_TRANSFER_LEN < 1632 * BES_SDIO_TX_MULTIPLE_NUM)) {
-		bes2600_err(BES2600_DBG_SDIO, "gathered buffer is too small.\n");
-		return -EINVAL;
-	}
-	self->single_gathered_buffer = (u8 *)__get_dma_pages(GFP_KERNEL, get_order(MAX_SDIO_TRANSFER_LEN));
-	if (!self->single_gathered_buffer)
-		return -ENOMEM;
-#endif
-#ifdef BES_SDIO_RXTX_TOGGLE
 	self->fw_started = false;
-#endif
 	bes2600_gpio_wakeup_mcu(self, GPIO_WAKE_FLAG_SDIO_PROBE);
 
 	sdio_set_drvdata(func, self);
@@ -2155,7 +1681,6 @@ int bes2600_unregister_net_dev(struct sbus_priv *bus_priv)
 			bus_priv->rx_buffer = NULL;
 		}
 
-#ifdef BES_SDIO_TX_MULTIPLE_ENABLE
 		if (bus_priv->tx_buffer) {
 			kfree(bus_priv->tx_buffer);
 			bus_priv->tx_buffer = NULL;
@@ -2165,7 +1690,7 @@ int bes2600_unregister_net_dev(struct sbus_priv *bus_priv)
 			kmem_cache_destroy(bus_priv->tx_bufferlistpool);
 			bus_priv->tx_bufferlistpool = NULL;
 		}
-#endif
+
 		bus_priv->unregister_in_process = false;
 	}
 	return 0;
@@ -2189,13 +1714,9 @@ static void bes2600_sdio_disconnect(struct sdio_func *func)
 
 	if (self) {
 		bes2600_unregister_net_dev(self);
-#ifndef CONFIG_BES2600_USE_GPIO_IRQ
 		sdio_claim_host(func);
 		sdio_release_irq(func);
 		sdio_release_host(func);
-#else
-		free_irq(irq->start, self);
-#endif  //CONFIG_BES2600_USE_GPIO_IRQ
 		sdio_claim_host(func);
 		sdio_disable_func(func);
 		sdio_release_host(func);
@@ -2206,24 +1727,12 @@ static void bes2600_sdio_disconnect(struct sdio_func *func)
 		if (self->retune_protected == true) {
 			sdio_retune_release(func);
 		}
-#ifndef SDIO_HOST_ADMA_SUPPORT
-		if (self->single_gathered_buffer) {
-			free_pages((unsigned long)self->single_gathered_buffer, get_order(MAX_SDIO_TRANSFER_LEN));
-		}
-#endif
 		kfree(self);
 	}
 }
 
-#ifdef BES2600_GPIO_WAKEUP_AP
-
-#if defined(PLAT_ALLWINNER)
-extern int sunxi_wlan_get_oob_irq_flags(void);
-extern int sunxi_wlan_get_oob_irq(void);
-#elif defined(PLAT_ROCKCHIP)
 extern int rockchip_wifi_get_oob_irq_flag(void);
 extern int rockchip_wifi_get_oob_irq(void);
-#endif
 
 static irqreturn_t bes2600_wlan_bt_hostwake_thread(int irq, void *dev_id)
 {
@@ -2245,20 +1754,14 @@ static int bes2600_wlan_bt_hostwake_register(void)
 	int ret = 0;
 	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
 
-#if defined(PLAT_ALLWINNER)
-	int irq_flags = sunxi_wlan_get_oob_irq_flags();
-	int irq = sunxi_wlan_get_oob_irq();
-#elif defined(PLAT_ROCKCHIP)
 	int irq_flags = rockchip_wifi_get_oob_irq_flag();
 	int irq = rockchip_wifi_get_oob_irq();
-#endif
 
 	if (pdata->wlan_bt_hostwake_registered == true) {
 		bes2600_err(BES2600_DBG_SDIO, "wlan hostwake register repeatedly.\n");
 		return -1;
 	}
 
-#if defined(PLAT_ALLWINNER) || defined(PLAT_ROCKCHIP)
 	irq_flags |= IRQF_ONESHOT;
 	irq_flags &= (~IRQF_NO_SUSPEND);
 	if (((ret = request_threaded_irq(irq, NULL, bes2600_wlan_bt_hostwake_thread,
@@ -2267,7 +1770,6 @@ static int bes2600_wlan_bt_hostwake_register(void)
 		bes2600_err(BES2600_DBG_SDIO, "request_irq or irq_wake failed with %d\n", ret);
 		return ret;
 	}
-#endif
 
 	pdata->wlan_bt_hostwake_registered = true;
 	pdata->wakeup_source = false;
@@ -2280,23 +1782,17 @@ static void bes2600_wlan_bt_hostwake_unregister(void)
 	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
 
 	int ret = 0;
-#if defined(PLAT_ALLWINNER)
-	int irq = sunxi_wlan_get_oob_irq();
-#elif defined(PLAT_ROCKCHIP)
 	int irq = rockchip_wifi_get_oob_irq();
-#endif
 
 	if (pdata->wlan_bt_hostwake_registered == false)
 		return;
 
 	pdata->wlan_bt_hostwake_registered = false;
-#if defined(PLAT_ALLWINNER) || defined(PLAT_ROCKCHIP)
 	ret = disable_irq_wake(irq);
 	if (ret) {
 		bes2600_err(BES2600_DBG_SDIO, "disable_irq_wake failed with %d\n", ret);
 	}
 	free_irq(irq, pdata);
-#endif
 }
 
 static int bes2600_gpio_wakeup_ap_config(struct sbus_priv *self)
@@ -2304,16 +1800,11 @@ static int bes2600_gpio_wakeup_ap_config(struct sbus_priv *self)
 	u8 wakeup_cfg = 0;
 	int ret = 0, irq_flags = 0, irq = 0;
 
-    if (!bes2600_chrdev_is_signal_mode())
-        return 0;
+	if (!bes2600_chrdev_is_signal_mode())
+		return 0;
 
-#if defined(PLAT_ALLWINNER)
-	irq_flags = sunxi_wlan_get_oob_irq_flags();
-	irq = sunxi_wlan_get_oob_irq();
-#elif defined(PLAT_ROCKCHIP)
 	irq_flags = rockchip_wifi_get_oob_irq_flag();
 	irq = rockchip_wifi_get_oob_irq();
-#endif
 
 	if (irq_flags & IRQF_TRIGGER_HIGH) {
 		wakeup_cfg = BES_AP_WAKEUP_GPIO_HIGH | BES_AP_WAKEUP_CFG_VALID;
@@ -2347,7 +1838,6 @@ static int bes2600_gpio_wakeup_ap_config(struct sbus_priv *self)
 
 	return 0;
 }
-#endif
 
 int bes2600_sdio_prepare(struct device *dev)
 {
@@ -2375,10 +1865,8 @@ static int bes2600_sdio_suspend(struct device *dev)
 	if (func->num > 1)
 		return 0;
 
-#ifndef CONFIG_BES2600_WOWLAN
 	if(bes2600_chrdev_check_system_close() == false)
 		return -EBUSY;
-#endif
 
 	/* Notify SDIO that BES2600 will remain powered during suspend */
 	ret = sdio_set_host_pm_flags(func, MMC_PM_KEEP_POWER);
@@ -2394,11 +1882,7 @@ static int bes2600_sdio_suspend(struct device *dev)
 		}
 	}
 
-#ifdef BES2600_GPIO_WAKEUP_AP
 	return bes2600_wlan_bt_hostwake_register();
-#endif
-
-	return 0;
 }
 
 static int bes2600_sdio_suspend_noirq(struct device *dev)
@@ -2451,9 +1935,7 @@ static int bes2600_sdio_resume(struct device *dev)
 	if (func->num > 1)
 		return 0;
 
-#ifdef BES2600_GPIO_WAKEUP_AP
 	bes2600_wlan_bt_hostwake_unregister();
-#endif
 
 	return 0;
 }
@@ -2519,14 +2001,6 @@ static int __init bes2600_sdio_init(void)
 	ret = bes2600_sdio_on(pdata);
 	if (ret)
 		goto err_on;
-
-#ifdef PLAT_ALLWINNER
-	mdelay(10);
-	bes2600_chrdev_start_bus_probe();
-	//sw_mci_rescan_card(AW_SDIOID, 1);
-	sunxi_mmc_rescan_card(sunxi_wlan_get_bus_index());
-	bes2600_info(BES2600_DBG_SDIO, "%s: power up, rescan card.\n", __FUNCTION__);
-#endif
 
 	ret = sdio_register_driver(&sdio_driver);
 	if (ret)

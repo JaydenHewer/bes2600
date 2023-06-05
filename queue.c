@@ -15,9 +15,6 @@
 #include "bes2600.h"
 #include "queue.h"
 #include "debug.h"
-#ifdef CONFIG_BES2600_TESTMODE
-#include <linux/time.h>
-#endif /*CONFIG_BES2600_TESTMODE*/
 
 /* private */ struct bes2600_queue_item
 {
@@ -26,10 +23,6 @@
 	u32			packetID;
 	unsigned long		queue_timestamp;
 	unsigned long		xmit_timestamp;
-#ifdef CONFIG_BES2600_TESTMODE
-	unsigned long		mdelay_timestamp;
-	unsigned long		qdelay_timestamp;
-#endif /*CONFIG_BES2600_TESTMODE*/
 	struct bes2600_txpriv	txpriv;
 	u8			generation;
 };
@@ -183,7 +176,7 @@ static void __bes2600_queue_gc(struct bes2600_queue *queue,
 		}
 	}
 }
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0))
+
 static void bes2600_queue_gc(struct timer_list *t)
 {
 	LIST_HEAD(list);
@@ -194,18 +187,6 @@ static void bes2600_queue_gc(struct timer_list *t)
 	spin_unlock_bh(&queue->lock);
 	bes2600_queue_post_gc(queue->stats, &list);
 }
-#else
-static void bes2600_queue_gc(unsigned long arg)
-{
-	LIST_HEAD(list);
-	struct bes2600_queue *queue = (struct bes2600_queue *)arg;
-
-	spin_lock_bh(&queue->lock);
-	__bes2600_queue_gc(queue, &list, true);
-	spin_unlock_bh(&queue->lock);
-	bes2600_queue_post_gc(queue->stats, &list);
-}
-#endif
 
 int bes2600_queue_stats_init(struct bes2600_queue_stats *stats,
 			    size_t map_capacity,
@@ -250,11 +231,7 @@ int bes2600_queue_init(struct bes2600_queue *queue,
 	INIT_LIST_HEAD(&queue->pending);
 	INIT_LIST_HEAD(&queue->free_pool);
 	spin_lock_init(&queue->lock);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0))
 	timer_setup(&queue->gc, bes2600_queue_gc, 0);
-#else
-	setup_timer(&queue->gc, bes2600_queue_gc,(unsigned long)queue);
-#endif
 	queue->pool = kzalloc(sizeof(struct bes2600_queue_item) * capacity,
 			GFP_KERNEL);
 	if (!queue->pool)
@@ -402,9 +379,6 @@ int bes2600_queue_put(struct bes2600_queue *queue,
 		     struct bes2600_txpriv *txpriv)
 {
 	int ret = 0;
-#ifdef CONFIG_BES2600_TESTMODE
-	struct timeval tmval;
-#endif /*CONFIG_BES2600_TESTMODE*/
 
 	LIST_HEAD(gc_list);
 	struct bes2600_queue_stats *stats = queue->stats;
@@ -428,17 +402,11 @@ int bes2600_queue_put(struct bes2600_queue *queue,
 			item->generation, item - queue->pool,
 			txpriv->if_id, txpriv->raw_link_id);
 		item->queue_timestamp = jiffies;
-#ifdef BES2600_HOST_TIMESTAMP_DEBUG
 		if (skb_tailroom(skb) >= 4) {
 			u32 *extra_data;
 			extra_data = (u32 *)skb_tail_pointer(skb);
 			*extra_data = (u32)jiffies_to_msecs(item->queue_timestamp);
 		}
-#endif
-#ifdef CONFIG_BES2600_TESTMODE
-		do_gettimeofday(&tmval);
-		item->qdelay_timestamp = tmval.tv_usec;
-#endif /*CONFIG_BES2600_TESTMODE*/
 
 		++queue->num_queued;
 		++queue->num_queued_vif[txpriv->if_id];
@@ -465,14 +433,6 @@ int bes2600_queue_put(struct bes2600_queue *queue,
 	} else {
 		ret = -ENOENT;
 	}
-#if 0
-	bes2600_dbg(BES2600_DBG_TXRX, "queue_put queue %d, %d, %d\n",
-		queue->num_queued,
-		queue->link_map_cache[txpriv->if_id][txpriv->link_id],
-		queue->num_pending);
-	bes2600_dbg(BES2600_DBG_TXRX, "queue_put stats %d, %d\n", stats->num_queued,
-		stats->link_map_cache[txpriv->if_id][txpriv->link_id]);
-#endif
 	spin_unlock_bh(&queue->lock);
 	return ret;
 }
@@ -488,9 +448,6 @@ int bes2600_queue_get(struct bes2600_queue *queue,
 	struct bes2600_queue_item *item = NULL;
 	struct bes2600_queue_stats *stats = queue->stats;
 	bool wakeup_stats = false;
-#ifdef CONFIG_BES2600_TESTMODE
-	struct timeval tmval;
-#endif /*CONFIG_BES2600_TESTMODE*/
 
 	spin_lock_bh(&queue->lock);
 	list_for_each_entry(item, &queue->queue, head) {
@@ -512,10 +469,6 @@ int bes2600_queue_get(struct bes2600_queue *queue,
 		--queue->link_map_cache[item->txpriv.if_id]
 				[item->txpriv.link_id];
 		item->xmit_timestamp = jiffies;
-#ifdef CONFIG_BES2600_TESTMODE
-		do_gettimeofday(&tmval);
-		item->mdelay_timestamp = tmval.tv_usec;
-#endif /*CONFIG_BES2600_TESTMODE*/
 
 		spin_lock_bh(&stats->lock);
 		--stats->num_queued[item->txpriv.if_id];
@@ -524,15 +477,6 @@ int bes2600_queue_get(struct bes2600_queue *queue,
 			wakeup_stats = true;
 
 		spin_unlock_bh(&stats->lock);
-#if 0
-		bes2600_dbg(BES2600_DBG_TXRX, "queue_get queue %d, %d, %d\n",
-		queue->num_queued,
-		queue->link_map_cache[item->txpriv.if_id][item->txpriv.link_id],
-		queue->num_pending);
-		bes2600_dbg(BES2600_DBG_TXRX, "queue_get stats %d, %d\n", stats->num_queued,
-		stats->link_map_cache[item->txpriv.if_id]
-		[item->txpriv.link_id]);
-#endif
 	} else {
 		bes2600_warn(BES2600_DBG_TXRX, "%s: queue get failed, if_id = %d, link_id_map = %u\n", __func__, if_id, link_id_map);
 	}
@@ -543,12 +487,7 @@ int bes2600_queue_get(struct bes2600_queue *queue,
 	return ret;
 }
 
-#ifdef CONFIG_BES2600_TESTMODE
-int bes2600_queue_requeue(struct bes2600_common *hw_priv,
-	struct bes2600_queue *queue, u32 packetID, bool check)
-#else
 int bes2600_queue_requeue(struct bes2600_queue *queue, u32 packetID, bool check)
-#endif
 {
 	int ret = 0;
 	u8 queue_generation, queue_id, item_generation, item_id, if_id, link_id;
@@ -559,25 +498,12 @@ int bes2600_queue_requeue(struct bes2600_queue *queue, u32 packetID, bool check)
 				&item_generation, &item_id, &if_id, &link_id);
 
 	item = &queue->pool[item_id];
-#ifdef P2P_MULTIVIF
 	if (check && item->txpriv.if_id == CW12XX_GENERIC_IF_ID) {
-#else
-	if (check && item->txpriv.offchannel_if_id == CW12XX_GENERIC_IF_ID) {
-#endif
 		bes2600_dbg(BES2600_DBG_TXRX, "Requeued frame dropped for "
 						"generic interface id.\n");
-#ifdef CONFIG_BES2600_TESTMODE
-		bes2600_queue_remove(hw_priv, queue, packetID);
-#else
 		bes2600_queue_remove(queue, packetID);
-#endif
 		return 0;
 	}
-
-#ifndef P2P_MULTIVIF
-	if (!check)
-		item->txpriv.offchannel_if_id = CW12XX_GENERIC_IF_ID;
-#endif
 
 	/*if_id = item->txpriv.if_id;*/
 
@@ -607,15 +533,6 @@ int bes2600_queue_requeue(struct bes2600_queue *queue, u32 packetID, bool check)
 			queue_generation, queue_id, item_generation, item_id,
 			if_id, link_id);
 		list_move(&item->head, &queue->queue);
-#if 0
-		bes2600_dbg(BES2600_DBG_TXRX, "queue_requeue queue %d, %d, %d\n",
-		queue->num_queued,
-		queue->link_map_cache[if_id][item->txpriv.link_id],
-		queue->num_pending);
-		bes2600_dbg(BES2600_DBG_TXRX, "queue_requeue stats %d, %d\n",
-		stats->num_queued,
-		stats->link_map_cache[if_id][item->txpriv.link_id]);
-#endif
 	}
 	spin_unlock_bh(&queue->lock);
 	return ret;
@@ -631,25 +548,13 @@ int bes2600_sw_retry_requeue(struct bes2600_common *hw_priv,
 	bes2600_queue_parse_id(packetID, &queue_generation, &queue_id,
 				&item_generation, &item_id, &if_id, &link_id);
 	item = &queue->pool[item_id];
-#ifdef P2P_MULTIVIF
 	if (check && item->txpriv.if_id == CW12XX_GENERIC_IF_ID) {
-#else
-	if (check && item->txpriv.offchannel_if_id == CW12XX_GENERIC_IF_ID) {
-#endif
 		bes2600_dbg(BES2600_DBG_TXRX, "Requeued frame dropped for "
 						"generic interface id.\n");
-#ifdef CONFIG_BES2600_TESTMODE
-		bes2600_queue_remove(hw_priv, queue, packetID);
-#else
 		bes2600_queue_remove(queue, packetID);
-#endif
 		return 0;
 	}
 
-#ifndef P2P_MULTIVIF
-	if (!check)
-		item->txpriv.offchannel_if_id = CW12XX_GENERIC_IF_ID;
-#endif
 	/*if_id = item->txpriv.if_id;*/
 	spin_lock_bh(&queue->lock);
 	BUG_ON(queue_id != queue->queue_id);
@@ -713,12 +618,7 @@ int bes2600_queue_requeue_all(struct bes2600_queue *queue)
 
 	return 0;
 }
-#ifdef CONFIG_BES2600_TESTMODE
-int bes2600_queue_remove(struct bes2600_common *hw_priv,
-				struct bes2600_queue *queue, u32 packetID)
-#else
 int bes2600_queue_remove(struct bes2600_queue *queue, u32 packetID)
-#endif /*CONFIG_BES2600_TESTMODE*/
 {
 	int ret = 0;
 	u8 queue_generation, queue_id, item_generation, item_id, if_id, link_id;
@@ -754,43 +654,7 @@ int bes2600_queue_remove(struct bes2600_queue *queue, u32 packetID)
 		--queue->num_queued_vif[if_id];
 		++queue->num_sent;
 		++item->generation;
-#ifdef CONFIG_BES2600_TESTMODE
-		spin_lock_bh(&hw_priv->tsm_lock);
-		if (hw_priv->start_stop_tsm.start) {
-			if (queue_id == hw_priv->tsm_info.ac) {
-				struct timeval tmval;
-				unsigned long queue_delay;
-				unsigned long media_delay;
-				do_gettimeofday(&tmval);
 
-				if (tmval.tv_usec > item->qdelay_timestamp)
-					queue_delay = tmval.tv_usec -
-						item->qdelay_timestamp;
-				else
-					queue_delay = tmval.tv_usec +
-					1000000 - item->qdelay_timestamp;
-
-				if (tmval.tv_usec > item->mdelay_timestamp)
-					media_delay = tmval.tv_usec -
-						item->mdelay_timestamp;
-				else
-					media_delay = tmval.tv_usec +
-					1000000 - item->mdelay_timestamp;
-				hw_priv->tsm_info.sum_media_delay +=
-							media_delay;
-				hw_priv->tsm_info.sum_pkt_q_delay += queue_delay;
-				if (queue_delay <= 10000)
-					hw_priv->tsm_stats.bin0++;
-				else if (queue_delay <= 20000)
-					hw_priv->tsm_stats.bin1++;
-				else if (queue_delay <= 40000)
-					hw_priv->tsm_stats.bin2++;
-				else
-					hw_priv->tsm_stats.bin3++;
-			}
-		}
-		spin_unlock_bh(&hw_priv->tsm_lock);
-#endif /*CONFIG_BES2600_TESTMODE*/
 		/* Do not use list_move_tail here, but list_move:
 		 * try to utilize cache row.
 		 */
@@ -804,13 +668,6 @@ int bes2600_queue_remove(struct bes2600_queue *queue, u32 packetID)
 	}
 	spin_unlock_bh(&queue->lock);
 
-#if 0
-	bes2600_dbg(BES2600_DBG_TXRX, "queue_drop queue %d, %d, %d\n",
-		queue->num_queued, queue->link_map_cache[if_id][0],
-		queue->num_pending);
-	bes2600_dbg(BES2600_DBG_TXRX, "queue_drop stats %d, %d\n", stats->num_queued,
-		stats->link_map_cache[if_id][0]);
-#endif
 	if (gc_skb)
 		stats->skb_dtor(stats->hw_priv, gc_skb, &gc_txpriv);
 
