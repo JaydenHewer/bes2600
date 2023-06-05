@@ -26,7 +26,6 @@
 #include <linux/mmc/sdio_func.h>
 #include <linux/version.h>
 #include <linux/of_gpio.h>
-#include <linux/rfkill-wlan.h>
 
 #include "bes2600.h"
 #include "sbus.h"
@@ -404,8 +403,7 @@ static int bes2600_sdio_off(const struct bes2600_platform_data_sdio *pdata)
 {
 	bes2600_info(BES2600_DBG_SDIO, "%s enter\n", __func__);
 
-	rockchip_wifi_set_carddetect(0);
-	rockchip_wifi_power(0);
+	// TODO: turn off wifi power
 
 	return 0;
 }
@@ -415,10 +413,7 @@ static int bes2600_sdio_on(const struct bes2600_platform_data_sdio *pdata)
 
 	bes2600_info(BES2600_DBG_SDIO, "%s enter\n", __func__);
 
-	rockchip_wifi_power(0);
-	rockchip_wifi_power(1);
-	bes2600_chrdev_start_bus_probe();
-	rockchip_wifi_set_carddetect(1);
+	// TODO: turn on wifi power
 
 	return 0;
 }
@@ -680,7 +675,7 @@ failed:
 
 static void sdio_scan_work(struct work_struct *work)
 {
-	rockchip_wifi_set_carddetect(1);
+	// TODO: enable card detection?
 	bes2600_info(BES2600_DBG_SDIO, "%s: power down, rescan card\n", __FUNCTION__);
 }
 
@@ -989,17 +984,7 @@ struct bes2600_platform_data_sdio *bes2600_get_platform_data(void)
 
 static void bes2600_get_gpio_from_dts(int *gpio_num, const char *gpio_name)
 {
-	int wakeup_gpio;
-	enum of_gpio_flags flags;
-	struct device_node *wireless_node;
-	wireless_node = of_find_node_with_property(NULL, gpio_name);
-	if(wireless_node != NULL){
-		wakeup_gpio = of_get_named_gpio_flags(wireless_node, gpio_name, 0, &flags);
-		if (gpio_is_valid(wakeup_gpio))
-			*gpio_num = wakeup_gpio;
-	}else{
-		bes2600_err(BES2600_DBG_SDIO, "find node for %s failed\n", gpio_name);
-	}
+	// TODO: reimplement using newer methods
 }
 
 static int bes2600_platform_data_init(void)
@@ -1503,7 +1488,7 @@ static int bes2600_sdio_power_up(void)
 
 static void bes2600_sdio_power_down(struct sbus_priv *self)
 {
-	rockchip_wifi_power(0);
+	// TODO: power off wifi adapter
 
 	msleep(10);
 
@@ -1731,9 +1716,6 @@ static void bes2600_sdio_disconnect(struct sdio_func *func)
 	}
 }
 
-extern int rockchip_wifi_get_oob_irq_flag(void);
-extern int rockchip_wifi_get_oob_irq(void);
-
 static irqreturn_t bes2600_wlan_bt_hostwake_thread(int irq, void *dev_id)
 {
 	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
@@ -1754,8 +1736,11 @@ static int bes2600_wlan_bt_hostwake_register(void)
 	int ret = 0;
 	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
 
-	int irq_flags = rockchip_wifi_get_oob_irq_flag();
-	int irq = rockchip_wifi_get_oob_irq();
+	// TODO: reimplement
+	//int irq_flags = rockchip_wifi_get_oob_irq_flag();
+	//int irq = rockchip_wifi_get_oob_irq();
+	int irq_flags = 0;
+	int irq = 0;
 
 	if (pdata->wlan_bt_hostwake_registered == true) {
 		bes2600_err(BES2600_DBG_SDIO, "wlan hostwake register repeatedly.\n");
@@ -1782,7 +1767,9 @@ static void bes2600_wlan_bt_hostwake_unregister(void)
 	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
 
 	int ret = 0;
-	int irq = rockchip_wifi_get_oob_irq();
+	// TODO: reimplement
+	//int irq = rockchip_wifi_get_oob_irq();
+	int irq = 0;
 
 	if (pdata->wlan_bt_hostwake_registered == false)
 		return;
@@ -1803,8 +1790,9 @@ static int bes2600_gpio_wakeup_ap_config(struct sbus_priv *self)
 	if (!bes2600_chrdev_is_signal_mode())
 		return 0;
 
-	irq_flags = rockchip_wifi_get_oob_irq_flag();
-	irq = rockchip_wifi_get_oob_irq();
+	// TODO: reimplement
+	//irq_flags = rockchip_wifi_get_oob_irq_flag();
+	//irq = rockchip_wifi_get_oob_irq();
 
 	if (irq_flags & IRQF_TRIGGER_HIGH) {
 		wakeup_cfg = BES_AP_WAKEUP_GPIO_HIGH | BES_AP_WAKEUP_CFG_VALID;

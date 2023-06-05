@@ -903,13 +903,14 @@ int wsm_epta_cmd(struct bes2600_common *hw_priv, struct wsm_epta_msg *arg)
 	else if (coex_is_fdd_mode())
 		arg->hw_epta_enable |= (1 << 10); //LMAC_COEX_MODE_FDD
 
-	if (arg->hw_epta_enable != 3 || arg->hw_epta_enable != 4) { //use for wifi connect
+	// TODO: This creates a warning, check if it's really supposed to always be true
+	//if (arg->hw_epta_enable != 3 || arg->hw_epta_enable != 4) { //use for wifi connect
 		///TODO: remove this hack. use hardware in disconnect mode
-		if (coex_is_wifi_inactive()) {
-			arg->wlan_duration = 20000;
-			arg->bt_duration = 80000;
-			arg->hw_epta_enable &= ~(0x3);
-		}
+	if (coex_is_wifi_inactive()) {
+		arg->wlan_duration = 20000;
+		arg->bt_duration = 80000;
+		arg->hw_epta_enable &= ~(0x3);
+	}
 		// if (coex_is_fdd_mode()) {
 		// 	arg->wlan_duration = 100000;
 		// 	arg->bt_duration = 0;
@@ -921,7 +922,7 @@ int wsm_epta_cmd(struct bes2600_common *hw_priv, struct wsm_epta_msg *arg)
 		// 		arg->hw_epta_enable = 0;
 		// 	}
 		// }
-	}
+	//}
 
 	bes2600_info(BES2600_DBG_WSM, "epta cmd: wlan:%d bt:%d enable:%x",
 		arg->wlan_duration, arg->bt_duration, arg->hw_epta_enable);
@@ -2176,7 +2177,7 @@ static int bes2600_get_prio_queue(struct bes2600_vif *priv,
 		edca = &priv->edca.params[i];
 		score = ((edca->aifns + edca->cwMin) << 16) +
 				(edca->cwMax - edca->cwMin) *
-				(get_random_int() & 0xFFFF);
+				(get_random_u32() & 0xFFFF);
 		if (score < best && (winner < 0 || i != 3)) {
 			best = score;
 			winner = i;

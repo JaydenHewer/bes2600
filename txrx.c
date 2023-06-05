@@ -10,6 +10,7 @@
  */
 
 #include <net/mac80211.h>
+#include <net/sock.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
 
@@ -1216,7 +1217,7 @@ void bes2600_rx_cb(struct bes2600_vif *priv,
 	size_t hdrlen = 0;
 
 	hdr->flag = 0;
-	hdr->boottime_ns = ktime_get_boot_ns();
+	hdr->boottime_ns = ktime_get_boottime_ns();
 	if (unlikely(priv->mode == NL80211_IFTYPE_UNSPECIFIED)) {
 		/* STA is stopped. */
 		goto drop;

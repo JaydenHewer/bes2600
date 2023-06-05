@@ -2,4 +2,7 @@
 *.d
 *.ko
 *.mod
+*.mod.c
 *.o
+*.order
+*.symvers

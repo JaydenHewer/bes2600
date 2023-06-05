@@ -16,7 +16,6 @@
 #include <linux/vmalloc.h>
 #include <linux/random.h>
 #include <linux/sched.h>
-#include <linux/rfkill-wlan.h>
 #include <net/mac80211.h>
 
 #include "bes2600.h"
@@ -639,7 +638,7 @@ err:
 
 int bes2600_wifi_stop(struct bes2600_common *hw_priv)
 {
-	int ret;
+	int ret = 0;
 	unsigned long status = 0;
 
 	status = wait_event_timeout(hw_priv->bh_evt_wq, (!hw_priv->hw_bufs_used), 3 * HZ);

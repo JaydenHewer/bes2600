@@ -644,7 +644,9 @@ void bes2600_probe_work(struct work_struct *work)
 	skb_push(frame.skb, txpriv->offset);
 	if (!ret)
 		IEEE80211_SKB_CB(frame.skb)->flags |= IEEE80211_TX_STAT_ACK;
-		BUG_ON(bes2600_queue_remove(queue, hw_priv->pending_frame_id));
+
+	// TODO: find out if this is meant to be guarded by the above if statement
+	BUG_ON(bes2600_queue_remove(queue, hw_priv->pending_frame_id));
 
 	if (ret) {
 		hw_priv->scan.direct_probe = 0;
@@ -654,4 +656,3 @@ void bes2600_probe_work(struct work_struct *work)
 
 	return;
 }
-

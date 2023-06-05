@@ -658,7 +658,8 @@ void bes2600_configure_filter(struct ieee80211_hw *hw,
 }
 
 int bes2600_conf_tx(struct ieee80211_hw *dev, struct ieee80211_vif *vif,
-		u16 queue, const struct ieee80211_tx_queue_params *params)
+		    unsigned int link_id, u16 queue,
+		    const struct ieee80211_tx_queue_params *params)
 {
 	struct bes2600_common *hw_priv = dev->priv;
 	struct bes2600_vif *priv = cw12xx_get_vif_from_ieee80211(vif);
@@ -1299,7 +1300,7 @@ void bes2600_bss_loss_work(struct work_struct *work)
 		goto report;
 
 	spin_lock(&priv->bss_loss_lock);
-	if (!priv->vif->bss_conf.assoc) {
+	if (!priv->vif->cfg.assoc) {
 		priv->bss_loss_status = BES2600_BSS_LOSS_NONE;
 		spin_unlock(&priv->bss_loss_lock);
 		bl_ck_cnt = 0;
@@ -1312,7 +1313,7 @@ void bes2600_bss_loss_work(struct work_struct *work)
 		priv->cmq_tx_success_count = 0;
 		bl_ck_cnt = 0;
 		bl_cfm_cnt = 0;
-		skb = ieee80211_nullfunc_get(priv->hw, priv->vif, false);
+		skb = ieee80211_nullfunc_get(priv->hw, priv->vif, 0, false);
 		if (!(WARN_ON(!skb))) {
 			info = IEEE80211_SKB_CB(skb);
 			info->control.vif = priv->vif;
@@ -1334,7 +1335,7 @@ void bes2600_bss_loss_work(struct work_struct *work)
 		if (bl_ck_cnt++ < BSS_LOSS_CK_THR) {
 			spin_unlock(&priv->bss_loss_lock);
 			priv->bss_loss_status = BES2600_BSS_LOSS_CHECKING;
-			skb = ieee80211_nullfunc_get(priv->hw, priv->vif, false);
+			skb = ieee80211_nullfunc_get(priv->hw, priv->vif, 0, false);
 			if (!(WARN_ON(!skb))) {
 				info = IEEE80211_SKB_CB(skb);
 				info->control.vif = priv->vif;
@@ -1360,7 +1361,7 @@ void bes2600_bss_loss_work(struct work_struct *work)
 		if (bl_cfm_cnt++ < BSS_LOSS_CFM_THR) {
 			spin_unlock(&priv->bss_loss_lock);
 			priv->bss_loss_status = BES2600_BSS_LOSS_CHECKING;
-			skb = ieee80211_nullfunc_get(priv->hw, priv->vif, false);
+			skb = ieee80211_nullfunc_get(priv->hw, priv->vif, 0, false);
 			if (!(WARN_ON(!skb))) {
 				info = IEEE80211_SKB_CB(skb);
 				info->control.vif = priv->vif;

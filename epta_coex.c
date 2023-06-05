@@ -381,7 +381,7 @@ void coex_set_wifi_conn(struct bes2600_common *hw_priv, uint8_t connect_status)
 	}
 }
 
-bool coex_is_wifi_inactive()
+bool coex_is_wifi_inactive(void)
 {
 	bes2600_dbg(BES2600_DBG_EPTA, "%s, epta_conn_state:%d", __FUNCTION__, epta_conn_state);
 	return epta_conn_state == EPTA_STATE_WIFI_DISCONNECTED;
@@ -509,19 +509,19 @@ void coex_set_fdd_mode(bool fdd_mode)
 	}
 }
 
-bool coex_is_fdd_mode()
+bool coex_is_fdd_mode(void)
 {
 	bes2600_dbg(BES2600_DBG_EPTA, "%s, %d", __FUNCTION__, coex_fdd_mode);
 	return coex_fdd_mode;
 }
 
-bool coex_is_bt_a2dp()
+bool coex_is_bt_a2dp(void)
 {
 	bes2600_dbg(BES2600_DBG_EPTA, "%s, coex_bt_state:%d", __FUNCTION__, coex_bt_state);
 	return coex_bt_state == 3;
 }
 
-bool coex_is_bt_inactive()
+bool coex_is_bt_inactive(void)
 {
 	bes2600_dbg(BES2600_DBG_EPTA, "%s, coex_bt_state:%d", __FUNCTION__, coex_bt_state);
 	return coex_bt_state == 0;
