@@ -38,8 +38,6 @@ bes2600-objs := ap.o \
 		wsm.o
 
 ccflags-y += -DBES2600_DRV_VERSION=\"$(VERSION)\"
-ccflags-y += -DBES2600_FASTPS_IDLE_TIME=0
-ccflags-y += -DFACTORY_PATH=\"/vendor/lib/firmware/bes2600_factory.txt\"
 
 .PHONY: modules clean
 

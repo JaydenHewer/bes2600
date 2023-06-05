@@ -14,10 +14,11 @@
 #include "bes2600.h"
 #include "wsm.h"
 
-#define NVREC_MINI_VERSION		1
-#define NVREC_DEV_MAGIC			0xba80
+#define NVREC_MINI_VERSION	1
+#define NVREC_DEV_MAGIC		0xba80
 #define NVREC_CURRENT_VERSION	2
 
+#define FACTORY_PATH "/lib/firmware/bes2600/bes2600_factory.txt"
 #define FACTORY_MAX_SIZE 600
 #define STANDARD_FACTORY "##head\n\
 magic:0x%hx\n\
