@@ -35,8 +35,6 @@
 #include "bes_chardev.h"
 
 static void sdio_scan_work(struct work_struct *work);
-static void bes2600_sdio_power_down(struct sbus_priv *self);
-struct bes2600_platform_data_sdio *bes2600_get_platform_data(void);
 int bes2600_register_net_dev(struct sbus_priv *bus_priv);
 int bes2600_unregister_net_dev(struct sbus_priv *bus_priv);
 static void bes2600_gpio_wakeup_mcu(struct sbus_priv *self, int falg);
@@ -50,7 +48,7 @@ MODULE_ALIAS("bes2600_wlan");
 struct sbus_priv {
 	struct sdio_func	*func;
 	struct bes2600_common	*core;
-	const struct bes2600_platform_data_sdio *pdata;
+	struct bes2600_platform_data_sdio *pdata;
 	spinlock_t		lock;
 	sbus_irq_handler	irq_handler;
 	void			*irq_priv;
@@ -399,7 +397,7 @@ static int bes2600_sdio_irq_unsubscribe(struct sbus_priv *self)
 	return ret;
 }
 
-static int bes2600_sdio_off(const struct bes2600_platform_data_sdio *pdata)
+static int bes2600_sdio_off(struct bes2600_platform_data_sdio *pdata)
 {
 	bes2600_info(BES2600_DBG_SDIO, "%s enter\n", __func__);
 
@@ -408,7 +406,7 @@ static int bes2600_sdio_off(const struct bes2600_platform_data_sdio *pdata)
 	return 0;
 }
 
-static int bes2600_sdio_on(const struct bes2600_platform_data_sdio *pdata)
+static int bes2600_sdio_on(struct bes2600_platform_data_sdio *pdata)
 {
 
 	bes2600_info(BES2600_DBG_SDIO, "%s enter\n", __func__);
@@ -971,30 +969,15 @@ err2:
 	return -ENOMEM;
 }
 
-static struct bes2600_platform_data_sdio bes_sdio_plat_data = {
-	.reset = -1,
-	.powerup = -1,
-	.wakeup = -1,
-};
-
-struct bes2600_platform_data_sdio *bes2600_get_platform_data(void)
+static int bes2600_platform_data_init(struct sbus_priv *self)
 {
-	return &bes_sdio_plat_data;
-}
-
-static void bes2600_get_gpio_from_dts(int *gpio_num, const char *gpio_name)
-{
-	// TODO: reimplement using newer methods
-}
-
-static int bes2600_platform_data_init(void)
-{
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 	int ret = 0;
-	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
+
 	if (pdata == NULL)
 		return 0;
 
-		/* Ensure I/Os are pulled low */
+	/* Ensure I/Os are pulled low */
 	if (gpio_is_valid(pdata->reset)) {
 		ret = gpio_request(pdata->reset, "bes2600_wlan_reset");
 		if (ret) {
@@ -1019,7 +1002,6 @@ static int bes2600_platform_data_init(void)
 		bes2600_err(BES2600_DBG_SDIO, "powerup is invalid\n");
 	}
 
-	bes2600_get_gpio_from_dts(&pdata->wakeup, "WIFI,host_wakeup_wifi");
 	if (gpio_is_valid(pdata->wakeup)) {
 		ret = gpio_request(pdata->wakeup, "bes2600_wakeup");
 		if (ret) {
@@ -1032,7 +1014,6 @@ static int bes2600_platform_data_init(void)
 		bes2600_err(BES2600_DBG_SDIO, "wakeup is invalid\n");
 	}
 
-	bes2600_get_gpio_from_dts(&pdata->host_wakeup, "WIFI,host_wake_irq");
 	if (gpio_is_valid(pdata->host_wakeup)) {
 		ret = gpio_request(pdata->host_wakeup, "bes2600_host_irq");
 		if (ret) {
@@ -1050,12 +1031,12 @@ exit:
 	return ret;
 }
 
-static void bes2600_platform_data_deinit(void)
+static void bes2600_platform_data_deinit(struct sbus_priv *self)
 {
-	const struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
-	if (pdata == NULL) {
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
+
+	if (pdata == NULL)
 		return;
-	}
 
 	if (gpio_is_valid(pdata->reset)) {
 		gpio_free(pdata->reset);
@@ -1073,7 +1054,7 @@ static void bes2600_platform_data_deinit(void)
 
 static int bes2600_sdio_reset(struct sbus_priv *self)
 {
-	const struct bes2600_platform_data_sdio *plat_data = bes2600_get_platform_data();
+	struct bes2600_platform_data_sdio *plat_data = self->pdata;
 
 	bes2600_info(BES2600_DBG_SDIO, "%s ...\n", __func__);
 
@@ -1085,6 +1066,7 @@ static int bes2600_sdio_reset(struct sbus_priv *self)
 		mdelay(50);
 		gpio_set_value(plat_data->reset, 0);
 	}
+
 	return 0;
 }
 
@@ -1119,8 +1101,9 @@ static int bes2600_sdio_writeb_safe(struct sdio_func *func, unsigned int addr, u
 
 static void bes2600_gpio_wakeup_mcu(struct sbus_priv *self, int flag)
 {
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 	bool gpio_wakeup = false;
-	const struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
+
 	if (pdata == NULL)
 		return;
 
@@ -1159,8 +1142,9 @@ static void bes2600_gpio_wakeup_mcu(struct sbus_priv *self, int flag)
 
 static void bes2600_gpio_allow_mcu_sleep(struct sbus_priv *self, int flag)
 {
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 	bool gpio_sleep = false;
-	const struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
+
 	if (pdata == NULL)
 		return;
 
@@ -1354,8 +1338,6 @@ static void bes2600_sdio_empty_work(struct sbus_priv *self)
 	self->next_toggle = 0;
 }
 
-static void bes2600_wlan_bt_hostwake_unregister(void);
-
 int bes2600_sdio_deactive(struct sbus_priv *self, int sub_system)
 {
 	u16 cfg = 0;
@@ -1474,35 +1456,13 @@ err:
 	return -ENODEV;
 }
 
-static int bes2600_sdio_power_up(void)
-{
-	const struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
-	int ret;
-
-	ret = bes2600_sdio_on(pdata);
-	if (ret)
-		return ret;
-
-	return 0;
-}
-
-static void bes2600_sdio_power_down(struct sbus_priv *self)
-{
-	// TODO: power off wifi adapter
-
-	msleep(10);
-
-	self->func->card->host->caps &= ~MMC_CAP_NONREMOVABLE;
-	schedule_work(&self->sdio_scan_work);
-}
-
 static int bes2600_sdio_power_switch(struct sbus_priv *self, int on)
 {
 	int ret = 0;
 	if(on) {
-		ret = bes2600_sdio_power_up();
+		ret = bes2600_sdio_on(self->pdata);
 	} else {
-		bes2600_sdio_power_down(self);
+		ret = bes2600_sdio_off(self->pdata);
 	}
 
 	return ret;
@@ -1515,7 +1475,7 @@ static void bes2600_sdio_halt_device(struct sbus_priv *self)
 
 static bool bes2600_sdio_wakeup_source(struct sbus_priv *self)
 {
-	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 
 	if (!pdata)
 		return false;
@@ -1583,10 +1543,18 @@ static int bes2600_sdio_probe(struct sdio_func *func,
 		bes2600_dbg(BES2600_DBG_SDIO, "Can't allocate SDIO sbus_priv.");
 		return -ENOMEM;
 	}
+
+	self->pdata = kzalloc(sizeof(*(self->pdata)), GFP_KERNEL);
+	if (!self->pdata) {
+		bes2600_dbg(BES2600_DBG_SDIO, "Can't allocate platform data.");
+		kfree(self);
+		return -ENOMEM;
+	}
+
 	spin_lock_init(&self->lock);
-	self->pdata = bes2600_get_platform_data();
 	self->func = func;
 	self->dev = &func->dev;
+	bes2600_platform_data_init(self);
 	self->gpio_wakup_flags = 0;
 	self->retune_protected = false;
 	self->unregister_in_process = false;
@@ -1630,6 +1598,7 @@ err:
 	sdio_set_drvdata(func, NULL);
 	bes2600_reg_set_object(NULL, NULL);
 	bes2600_chrdev_set_sbus_priv_data(NULL, true);
+	kfree(self->pdata);
 	kfree(self);
 	return 0;
 }
@@ -1692,7 +1661,7 @@ bool bes2600_is_net_dev_created(struct sbus_priv *bus_priv)
 static void bes2600_sdio_disconnect(struct sdio_func *func)
 {
 	struct sbus_priv *self = sdio_get_drvdata(func);
-	const struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 
 	func->card->host->caps &= ~MMC_CAP_NONREMOVABLE;
 	bes2600_info(BES2600_DBG_SDIO, "%s called:%p,%d\n", __func__, func, func->num);
@@ -1700,41 +1669,36 @@ static void bes2600_sdio_disconnect(struct sdio_func *func)
 	if (self) {
 		bes2600_unregister_net_dev(self);
 		sdio_claim_host(func);
-		sdio_release_irq(func);
-		sdio_release_host(func);
-		sdio_claim_host(func);
 		sdio_disable_func(func);
 		sdio_release_host(func);
 		bes2600_sdio_off(pdata);
+		bes2600_platform_data_deinit(self);
 		bes2600_reg_set_object(NULL, NULL);
 		bes2600_chrdev_set_sbus_priv_data(NULL, false);
 		sdio_set_drvdata(func, NULL);
 		if (self->retune_protected == true) {
 			sdio_retune_release(func);
 		}
+		kfree(self->pdata);
 		kfree(self);
 	}
 }
 
 static irqreturn_t bes2600_wlan_bt_hostwake_thread(int irq, void *dev_id)
 {
-	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
+	struct bes2600_platform_data_sdio *pdata = (struct bes2600_platform_data_sdio *)dev_id;
 
 	bes2600_info(BES2600_DBG_SDIO, "bes2600_wlan_hostwake:%d\n", dev_id == (void *)pdata);
 
-	if (dev_id == (void *)pdata) {
-		pdata->wakeup_source = true;
-		disable_irq_nosync(irq);
-		return IRQ_HANDLED;
-	} else {
-		return IRQ_NONE;
-	}
+	pdata->wakeup_source = true;
+	disable_irq_nosync(irq);
+	return IRQ_HANDLED;
 }
 
-static int bes2600_wlan_bt_hostwake_register(void)
+static int bes2600_wlan_bt_hostwake_register(struct sbus_priv *self)
 {
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 	int ret = 0;
-	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
 
 	// TODO: reimplement
 	//int irq_flags = rockchip_wifi_get_oob_irq_flag();
@@ -1762,11 +1726,11 @@ static int bes2600_wlan_bt_hostwake_register(void)
 	return ret;
 }
 
-static void bes2600_wlan_bt_hostwake_unregister(void)
+static void bes2600_wlan_bt_hostwake_unregister(struct sbus_priv *self)
 {
-	struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
-
+	struct bes2600_platform_data_sdio *pdata = self->pdata;
 	int ret = 0;
+
 	// TODO: reimplement
 	//int irq = rockchip_wifi_get_oob_irq();
 	int irq = 0;
@@ -1820,7 +1784,7 @@ static int bes2600_gpio_wakeup_ap_config(struct sbus_priv *self)
 	sdio_release_host(self->func);
 	if (ret) {
 		bes2600_err(BES2600_DBG_SDIO, "%s failed:%d\n", __func__, ret);
-		free_irq(irq, &bes_sdio_plat_data);
+		free_irq(irq, self->pdata);
 		return ret;
 	}
 
@@ -1870,7 +1834,7 @@ static int bes2600_sdio_suspend(struct device *dev)
 		}
 	}
 
-	return bes2600_wlan_bt_hostwake_register();
+	return bes2600_wlan_bt_hostwake_register(self);
 }
 
 static int bes2600_sdio_suspend_noirq(struct device *dev)
@@ -1917,13 +1881,14 @@ int bes2600_sdio_resume_noirq(struct device *dev)
 static int bes2600_sdio_resume(struct device *dev)
 {
 	struct sdio_func *func = dev_to_sdio_func(dev);
+	struct sbus_priv *self = sdio_get_drvdata(func);
 
 	bes2600_info(BES2600_DBG_SDIO, "%s (%p,%d)enter\n", __func__, func, func->num);
 
 	if (func->num > 1)
 		return 0;
 
-	bes2600_wlan_bt_hostwake_unregister();
+	bes2600_wlan_bt_hostwake_unregister(self);
 
 	return 0;
 }
@@ -1969,7 +1934,6 @@ static struct sdio_driver sdio_driver = {
 static int __init bes2600_sdio_init(void)
 {
 	int ret;
-	const struct bes2600_platform_data_sdio *pdata = NULL;
 
 	bes2600_info(BES2600_DBG_SDIO, "------Driver: bes2600.ko version :%s\n", BES2600_DRV_VERSION);
 
@@ -1977,18 +1941,9 @@ static int __init bes2600_sdio_init(void)
 	bes2600_dbg(BES2600_DBG_SDIO, "%s type:%d sig_mode:%d\n", __func__,
 			bes2600_chrdev_get_fw_type(), bes2600_chrdev_is_signal_mode());
 
-	if ((ret = bes2600_platform_data_init()))
-		goto exit;
-
-	pdata = bes2600_get_platform_data();
-
 	ret = bes2600_chrdev_init(&bes2600_sdio_sbus_ops);
 	if(ret)
 		goto err_chardev;
-
-	ret = bes2600_sdio_on(pdata);
-	if (ret)
-		goto err_on;
 
 	ret = sdio_register_driver(&sdio_driver);
 	if (ret)
@@ -1997,28 +1952,18 @@ static int __init bes2600_sdio_init(void)
 	return 0;
 
 err_reg:
-	bes2600_sdio_off(pdata);
-err_on:
 	bes2600_chrdev_free();
 err_chardev:
-	bes2600_platform_data_deinit();
-exit:
 	return ret;
 }
 
 /* Called at Driver Unloading */
 static void __exit bes2600_sdio_exit(void)
 {
-	const struct bes2600_platform_data_sdio *pdata = bes2600_get_platform_data();
-	struct sbus_priv *priv =  bes2600_chrdev_get_sbus_priv_data();
 	bes2600_info(BES2600_DBG_SDIO, "%s called\n", __func__);
 
-	sdio_unregister_driver(&sdio_driver);
 	bes2600_chrdev_free();
-	if(!priv) {
-		bes2600_sdio_off(pdata);
-	}
-	bes2600_platform_data_deinit();
+	sdio_unregister_driver(&sdio_driver);
 }
 
 module_init(bes2600_sdio_init);
