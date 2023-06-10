@@ -1,15 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 
 VERSION := bes2600_0.3.10_2022.1125
-TARGET  ?= $(shell uname -r)
-
-ifneq ("$(wildcard /usr/src/linux-headers-$(TARGET))", "")
-	# Debian
-	KERNEL ?= /usr/src/linux-headers-$(TARGET)
-else ifneq ("$(wildcard /usr/src/kernels/$(TARGET))", "")
-	# Fedora
-	KERNEL ?= /usr/src/kernels/$(TARGET)
-endif
+KERNEL ?= /lib/modules/$(shell uname -r)/build
 
 obj-m := bes2600.o
 
