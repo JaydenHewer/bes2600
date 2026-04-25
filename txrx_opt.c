@@ -354,7 +354,7 @@ void bes2600_dynamic_opt_rxtx(struct bes2600_common *hw_priv, struct bes2600_vif
 	/* dynamic set agc */
 	bes2600_set_dynamic_agc(hw_priv, priv, 0);
 txrx_opt_clear:
-	bes2600_set_rts_threshold(priv->hw, rts_value);
+	BES2600_SET_RTS_THRESHOLD(priv->hw, rts_value);
 	bes2600_enable_tx_shortgi(hw_priv, priv, short_gi);
 	bes2600_set_high_edca_params(hw_priv, priv, level);
 	bes2600_clear_tx_delta_time();
@@ -439,5 +439,4 @@ void txrx_opt_timer_exit(struct bes2600_common *hw_priv)
 	txrx_hw_priv = NULL;
 	bes2600_set_txrx_opt_unjoin_param(hw_priv);
 }
-
 

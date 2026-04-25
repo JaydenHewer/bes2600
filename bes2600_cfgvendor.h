@@ -27,7 +27,9 @@
 #define GSCAN_BATCH_NO_THR_SET    101
 #define FALSE		0
 #define FAIL	(-1)
+#ifndef MIN
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
+#endif
 
 typedef enum bes2600_own_event {
     BES2600_RESERVED1,

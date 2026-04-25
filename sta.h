@@ -16,7 +16,11 @@
 /* mac80211 API								*/
 
 int bes2600_start(struct ieee80211_hw *dev);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+void bes2600_stop(struct ieee80211_hw *dev, bool suspend);
+#else
 void bes2600_stop(struct ieee80211_hw *dev);
+#endif
 int bes2600_add_interface(struct ieee80211_hw *dev,
 			 struct ieee80211_vif *vif);
 void bes2600_remove_interface(struct ieee80211_hw *dev,
@@ -26,7 +30,11 @@ int bes2600_change_interface(struct ieee80211_hw *dev,
 				enum nl80211_iftype new_type,
 				bool p2p);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+int bes2600_config(struct ieee80211_hw *dev, int radio_idx, u32 changed);
+#else
 int bes2600_config(struct ieee80211_hw *dev, u32 changed);
+#endif
 int bes2600_change_interface(struct ieee80211_hw *dev,
                                 struct ieee80211_vif *vif,
                                 enum nl80211_iftype new_type,
@@ -48,7 +56,13 @@ int bes2600_set_key(struct ieee80211_hw *dev, enum set_key_cmd cmd,
 		   struct ieee80211_vif *vif, struct ieee80211_sta *sta,
 		   struct ieee80211_key_conf *key);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+int bes2600_set_rts_threshold(struct ieee80211_hw *hw, int radio_idx, u32 value);
+#define BES2600_SET_RTS_THRESHOLD(hw, value) bes2600_set_rts_threshold(hw, 0, value)
+#else
 int bes2600_set_rts_threshold(struct ieee80211_hw *hw, u32 value);
+#define BES2600_SET_RTS_THRESHOLD(hw, value) bes2600_set_rts_threshold(hw, value)
+#endif
 
 void bes2600_flush(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		  u32 queues, bool drop);

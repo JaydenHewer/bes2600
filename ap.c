@@ -527,7 +527,7 @@ void bes2600_bss_info_changed(struct ieee80211_hw *dev,
 					sta->deflink.supp_rates[
 						hw_priv->channel->band]));
 				rcu_read_unlock();
-				ch_type = cfg80211_get_chandef_type(&info->chandef);
+				ch_type = cfg80211_get_chandef_type(BES2600_BSS_CHANDEF(info));
 				bes2600_dbg(BES2600_DBG_AP, "[STA] ch %d, type: %d, HT oper mode: %d\n",
 					  hw_priv->channel->hw_value,
 					  ch_type, info->ht_operation_mode);
@@ -780,7 +780,7 @@ void bes2600_bss_info_changed(struct ieee80211_hw *dev,
 	}
 
 	if (changed & BSS_CHANGED_BANDWIDTH) {
-		enum nl80211_channel_type ch_type = cfg80211_get_chandef_type(&info->chandef);
+		enum nl80211_channel_type ch_type = cfg80211_get_chandef_type(BES2600_BSS_CHANDEF(info));
 
 		if (vif->cfg.assoc &&
 		    hw_priv->ht_info.channel_type != ch_type &&
@@ -1149,7 +1149,7 @@ static int bes2600_start_ap(struct bes2600_vif *priv)
 	};
 
 	struct wsm_switch_channel channel = {
-		.channelMode = (cfg80211_get_chandef_type(&conf->chandef)) << 4,
+		.channelMode = (cfg80211_get_chandef_type(BES2600_BSS_CHANDEF(conf))) << 4,
 		.channelSwitchCount = 0,
 		.newChannelNumber = hw_priv->channel->hw_value,
 	};
@@ -1161,7 +1161,7 @@ static int bes2600_start_ap(struct bes2600_vif *priv)
 
 	if (priv->vif->p2p) {
 		start_dhcpd();
-		hw_priv->ht_info.channel_type = cfg80211_get_chandef_type(&conf->chandef);
+		hw_priv->ht_info.channel_type = cfg80211_get_chandef_type(BES2600_BSS_CHANDEF(conf));
 	}
 
 	if (priv->if_id)

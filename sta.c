@@ -126,13 +126,20 @@ out:
 	return ret;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+void bes2600_stop(struct ieee80211_hw *dev, bool suspend)
+#else
 void bes2600_stop(struct ieee80211_hw *dev)
+#endif
 {
 	struct bes2600_common *hw_priv = dev->priv;
 	struct bes2600_vif *priv = NULL;
 	LIST_HEAD(list);
 	int i;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	(void)suspend;
+#endif
 	bes2600_info(BES2600_DBG_STA, "bes2600_stop\n");
 
 	atomic_dec(&hw_priv->netdevice_start);
@@ -391,7 +398,11 @@ int bes2600_change_interface(struct ieee80211_hw *dev,
 	return ret;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+int bes2600_config(struct ieee80211_hw *dev, int radio_idx, u32 changed)
+#else
 int bes2600_config(struct ieee80211_hw *dev, u32 changed)
+#endif
 {
 	int ret = 0;
 	struct bes2600_common *hw_priv = dev->priv;
@@ -401,6 +412,9 @@ int bes2600_config(struct ieee80211_hw *dev, u32 changed)
 	int if_id = 0;
 	struct bes2600_vif *priv;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	(void)radio_idx;
+#endif
 	bes2600_info(BES2600_DBG_STA, "CONFIG CHANGED:	%08x\n", changed);
 
 	if (changed &
@@ -923,11 +937,19 @@ void bes2600_wep_key_work(struct work_struct *work)
 	wsm_unlock_tx(hw_priv);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+int bes2600_set_rts_threshold(struct ieee80211_hw *hw, int radio_idx, u32 value)
+#else
 int bes2600_set_rts_threshold(struct ieee80211_hw *hw, u32 value)
+#endif
 {
 	struct bes2600_common *hw_priv = hw->priv;
 	int ret;
 	__le32 val32;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	(void)radio_idx;
+#endif
 	bes2600_dbg(BES2600_DBG_TXRX_OPT,"set RTS threshold = %d\n\r", hw_priv->rtsvalue);
 
 	spin_lock(&hw_priv->rtsvalue_lock);

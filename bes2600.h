@@ -23,8 +23,38 @@
 #include <linux/workqueue.h>
 #include <linux/sched.h>
 #include <linux/atomic.h>
+#include <linux/timer.h>
 #include <linux/usb.h>
+#include <linux/version.h>
 #include <net/mac80211.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+#define del_timer_sync timer_delete_sync
+#endif
+
+#ifndef from_timer
+#define from_timer(var, callback_timer, timer_fieldname) \
+	timer_container_of(var, callback_timer, timer_fieldname)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+#define BES2600_BSS_CHANDEF(conf) (&(conf)->chanreq.oper)
+#else
+#define BES2600_BSS_CHANDEF(conf) (&(conf)->chandef)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+#define BES2600_CLASS_CREATE(name) class_create(name)
+#else
+#define BES2600_CLASS_CREATE(name) class_create(THIS_MODULE, name)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+#define BES2600_TX_STATUS(hw, skb) ieee80211_tx_status_ni(hw, skb)
+#else
+#define BES2600_TX_STATUS(hw, skb) ieee80211_tx_status(hw, skb)
+#endif
+
 #define CW12XX_MAX_VIFS			(3)
 #define CW12XX_GENERIC_IF_ID		(2)
 #define CW12XX_HOST_VIF0_11N_THROTTLE	(63)
